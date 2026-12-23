@@ -3,7 +3,13 @@
   "id": "task-docs",
   "name": "Task Docs",
   "version": "0.1.0",
-  "description": "저장소의 tasks/ 마크다운을 칸반 보드와 문서로 보고, 결정과 의견을 오케스트레이터에게 전달합니다.",
+  "description": "A kanban board for the Markdown tasks your agents write. Answer their questions in the document, and the orchestrator gets your decision.",
+  "license": "MIT",
+  "repository": "https://github.com/sciencemj/orca-task-docs",
+  "cover": {
+    "path": "images/cover.png",
+    "alt": "The task board in Task Docs: columns by status, with one decision and three questions waiting for the user"
+  },
   "engines": {
     "orca": ">=1.4.259"
   },
@@ -14,7 +20,7 @@
     "customEditors": [
       {
         "id": "board",
-        "title": "작업 보드",
+        "title": "Task board",
         "extensions": [
           ".taskboard"
         ],
@@ -25,7 +31,7 @@
     "newFiles": [
       {
         "id": "board",
-        "title": "작업 보드",
+        "title": "Task board",
         "extension": ".taskboard"
       }
     ]

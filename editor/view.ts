@@ -1,19 +1,21 @@
 // Pure board logic: what goes in which column.
 import { STATUSES, parentOf, parseTags } from '../src/tasks'
+import { t } from '../src/lang'
 import type { Summary } from '../src/protocol'
 
 export type Filters = { tag: string; agent: string; parent: string }
 export type Column = { key: string; label: string; color: string; drop: boolean; tasks: Summary[] }
 
-export const STATUS_LABEL: Record<string, string> = {
-  waiting: '내 결정 대기',
-  todo: '할 일',
-  doing: '진행 중',
-  review: '검토',
-  blocked: '막힘',
-  done: '완료',
-  other: '확인 필요'
+const LABEL: Record<string, [english: string, korean: string]> = {
+  waiting: ['Waiting for you', '내 결정 대기'],
+  todo: ['To do', '할 일'],
+  doing: ['In progress', '진행 중'],
+  review: ['Review', '검토'],
+  blocked: ['Blocked', '막힘'],
+  done: ['Done', '완료'],
+  other: ['Needs a look', '확인 필요']
 }
+export const statusLabel = (key: string) => t(...LABEL[key]!)
 const COLOR: Record<string, string> = {
   waiting: '#e0a100',
   todo: '#8a8f98',
@@ -69,7 +71,7 @@ export function columns(tasks: Summary[], group: 'status' | 'parent', filters: F
   return ['waiting', ...STATUSES, 'other']
     .map((key) => ({
       key,
-      label: STATUS_LABEL[key]!,
+      label: statusLabel(key),
       color: COLOR[key]!,
       drop: (STATUSES as readonly string[]).includes(key),
       tasks: shown.filter((task) => statusOf(task) === key)

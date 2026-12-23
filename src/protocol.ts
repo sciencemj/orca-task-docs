@@ -4,7 +4,8 @@ import type { Delivery } from './delivery'
 import type { EditableKey, Entry, EntryKind, Question } from './tasks'
 
 export type Place = { id: string; label: string }
-export type Where = { workspaceId: string }
+type Lang = { lang?: string }
+export type Where = Lang & { workspaceId: string }
 
 export type Summary = {
   id: string
@@ -54,8 +55,8 @@ export type Doc = {
 
 declare module 'orca' {
   interface PluginRequests {
-    'board.load': { input: { workspaceId?: string; rev?: string; all?: boolean }; output: Board }
-    'board.more': { input: { rev: string; from: number }; output: { tasks: Summary[] } }
+    'board.load': { input: Lang & { workspaceId?: string; rev?: string; all?: boolean }; output: Board }
+    'board.more': { input: Lang & { rev: string; from: number }; output: { tasks: Summary[] } }
     'place.set': { input: Where; output: { ok: true } }
     'doc.get': { input: Where & { id: string }; output: Doc }
     /** A piece of a file named in document `id`; ask again from `offset` until `size` is read. */
@@ -67,7 +68,7 @@ declare module 'orca' {
     'answer.add': {
       input: Where & {
         id: string
-        kind: Exclude<EntryKind, '변경'>
+        kind: Exclude<EntryKind, 'change'>
         choices?: string[]
         text: string
         /** Of the question being answered, or of the document. */

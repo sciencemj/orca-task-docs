@@ -2,6 +2,7 @@
 import { createHash, randomBytes } from 'node:crypto'
 import * as fs from 'node:fs'
 import { join } from 'node:path'
+import { t } from './lang'
 import type { Doc } from './protocol'
 import {
   ID,
@@ -49,12 +50,12 @@ function realDirectory(path: string): boolean {
 export function folderOf(root: string, id: string): string {
   const parent = parentOf(id)
   if (!parent) {
-    throw new StoreError('invalid_params', '작업 ID 형식이 틀립니다.')
+    throw new StoreError('invalid_params', t('The task ID is malformed.', '작업 ID 형식이 틀립니다.'))
   }
   const tasks = join(root, 'tasks')
   const folder = join(tasks, parent)
   if (!realDirectory(tasks) || !realDirectory(folder)) {
-    throw new StoreError('not_permitted', `tasks/${parent} 폴더가 없거나 심볼릭 링크입니다.`)
+    throw new StoreError('not_permitted', t(`tasks/${parent} is missing or a symbolic link.`, `tasks/${parent} 폴더가 없거나 심볼릭 링크입니다.`))
   }
   return folder
 }
@@ -66,13 +67,13 @@ function openRegular(path: string, flags: number): number {
     fd = fs.openSync(path, flags | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK, 0o644)
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ELOOP') {
-      throw new StoreError('not_permitted', '심볼릭 링크는 열지 않습니다.')
+      throw new StoreError('not_permitted', t('Symbolic links are not opened.', '심볼릭 링크는 열지 않습니다.'))
     }
     throw error
   }
   if (!fs.fstatSync(fd).isFile()) {
     fs.closeSync(fd)
-    throw new StoreError('not_permitted', '일반 파일이 아닙니다.')
+    throw new StoreError('not_permitted', t('This is not a regular file.', '일반 파일이 아닙니다.'))
   }
   return fd
 }
@@ -81,7 +82,7 @@ function read(path: string): Buffer {
   const fd = openRegular(path, fs.constants.O_RDONLY)
   try {
     if (fs.fstatSync(fd).size > MAX_BYTES) {
-      throw new StoreError('too_large', '파일이 256 KiB보다 큽니다.')
+      throw new StoreError('too_large', t('The file is larger than 256 KiB.', '파일이 256 KiB보다 큽니다.'))
     }
     return fs.readFileSync(fd)
   } finally {
@@ -111,7 +112,7 @@ function ask(id: string, body: string, entries: Entry[]): Pick<Doc, 'blocks' | '
     }
     const hash = hashOf(block.question.source)
     const answer = entries.findLast(
-      ({ meta }) => meta['질문'] === block.question.name && meta['질문 해시'] === hash
+      ({ meta }) => meta.question === block.question.name && meta['question hash'] === hash
     )
     return { question: { ...block.question, hash, answer: answer?.id ?? null } }
   })
@@ -119,7 +120,7 @@ function ask(id: string, body: string, entries: Entry[]): Pick<Doc, 'blocks' | '
   if (questions.length) {
     return { blocks, open: questions.filter(({ answer }) => !answer).length }
   }
-  const decided = entries.some(({ kind, meta }) => kind === '결정' && !meta['질문'])
+  const decided = entries.some(({ kind, meta }) => kind === 'decision' && !meta.question)
   return { blocks: [], open: id.startsWith('U') && !decided ? 1 : 0 }
 }
 
@@ -129,7 +130,7 @@ export function loadTask(root: string, id: string): Loaded {
   try {
     text = read(join(folder, `${id}.md`)).toString('utf8')
   } catch (error) {
-    throw missing(error) ? new StoreError('invalid_params', `${id}.md 파일이 없습니다.`) : error
+    throw missing(error) ? new StoreError('invalid_params', t(`There is no ${id}.md.`, `${id}.md 파일이 없습니다.`)) : error
   }
   const entries = parseEntries(readOr(join(folder, `${id}.user.md`), ''))
   const task = parseTask(text, id)
@@ -160,7 +161,7 @@ export function listTasks(root: string, skip: (name: string) => boolean = () => 
   const { problems } = listing
   if (!realDirectory(tasks)) {
     if (fs.existsSync(tasks)) {
-      problems.push({ path: 'tasks', reason: '폴더가 아니거나 심볼릭 링크라서 열지 않았습니다.' })
+      problems.push({ path: 'tasks', reason: t('Not opened: it is not a folder, or it is a symbolic link.', '폴더가 아니거나 심볼릭 링크라서 열지 않았습니다.') })
     }
     return { ...listing, exists: false }
   }
@@ -168,12 +169,12 @@ export function listTasks(root: string, skip: (name: string) => boolean = () => 
     if (!/^T\d{1,6}$/.test(folder.name)) {
       if (folder.isFile() && ID.test(folder.name.replace(/\.md$/, ''))) {
         const parent = parentOf(folder.name.replace(/\.md$/, ''))
-        problems.push({ path: `tasks/${folder.name}`, reason: `tasks/${parent}/ 안에 두세요.` })
+        problems.push({ path: `tasks/${folder.name}`, reason: t(`Put it in tasks/${parent}/.`, `tasks/${parent}/ 안에 두세요.`) })
       }
     } else if (!folder.isDirectory()) {
       problems.push({
         path: `tasks/${folder.name}`,
-        reason: '폴더가 아니거나 심볼릭 링크라서 열지 않았습니다.'
+        reason: t('Not opened: it is not a folder, or it is a symbolic link.', '폴더가 아니거나 심볼릭 링크라서 열지 않았습니다.')
       })
     } else if (skip(folder.name)) {
       listing.skipped.push(folder.name)
@@ -193,7 +194,7 @@ function listFolder(tasks: string, name: string): Folder {
     for (const left of recover(dir)) {
       problems.push({
         path: `tasks/${name}/${left}`,
-        reason: '동시에 고치다 남은 사본입니다. 내용을 확인한 뒤 지워 주세요.'
+        reason: t('A copy left over from two edits at once. Check what is in it, then delete it.', '동시에 고치다 남은 사본입니다. 내용을 확인한 뒤 지워 주세요.')
       })
     }
     entries = fs.readdirSync(dir, { withFileTypes: true })
@@ -215,9 +216,9 @@ function listFolder(tasks: string, name: string): Folder {
     }
     const path = `tasks/${name}/${file.name}`
     if (parentOf(id) !== name) {
-      problems.push({ path, reason: '파일 이름이 작업 ID가 아니거나 다른 T의 작업입니다.' })
+      problems.push({ path, reason: t('The file name is not a task ID, or belongs to another T.', '파일 이름이 작업 ID가 아니거나 다른 T의 작업입니다.') })
     } else if (!file.isFile()) {
-      problems.push({ path, reason: '심볼릭 링크라서 열지 않았습니다.' })
+      problems.push({ path, reason: t('Not opened: it is a symbolic link.', '심볼릭 링크라서 열지 않았습니다.') })
     } else if (!file.name.endsWith('.user.md')) {
       const [task = '-', user = '-'] = [stamps.get(file.name), stamps.get(`${id}.user.md`)]
       files.push({ id, version: `${task}/${user}` })
@@ -269,7 +270,7 @@ export function changeField(
     throw new StoreError('invalid_params', reason)
   }
   if (key === 'status' && id.startsWith('U')) {
-    throw new StoreError('invalid_params', '결정 작업의 상태는 답으로 정해집니다.')
+    throw new StoreError('invalid_params', t('The answer decides the status of a decision task.', '결정 작업의 상태는 답으로 정해집니다.'))
   }
   const dir = folderOf(root, id)
   const path = join(dir, `${id}.md`)
@@ -278,20 +279,20 @@ export function changeField(
   const apply = (text: Buffer): string => {
     const source = text.toString('utf8')
     if (!Buffer.from(source, 'utf8').equals(text)) {
-      throw new StoreError('invalid_params', 'UTF-8 파일이 아니라서 고치지 않았습니다.')
+      throw new StoreError('invalid_params', t('Not changed: the file is not UTF-8.', 'UTF-8 파일이 아니라서 고치지 않았습니다.'))
     }
     const task = parseTask(source, id)
     // A missing or wrong value is what these edits repair; a frontmatter we cannot read is not.
-    if (task.errors.some((error) => /속성 영역|키: 값|두 번|파일 이름/.test(error))) {
-      throw new StoreError('invalid_params', '문서 형식 오류를 먼저 고쳐 주세요.')
+    if (task.unreadable) {
+      throw new StoreError('invalid_params', t('Fix the format errors in the document first.', '문서 형식 오류를 먼저 고쳐 주세요.'))
     }
     if ((task.fields[key] ?? '') !== normalize(key, from)) {
-      throw new StoreError('conflict', '그사이 다른 곳에서 이 속성을 바꿨습니다.')
+      throw new StoreError('conflict', t('This property was changed elsewhere in the meantime.', '그사이 다른 곳에서 이 속성을 바꿨습니다.'))
     }
     return setField(source, key, to)
   }
   if (fs.existsSync(old)) {
-    throw new StoreError('conflict', `이전 수정의 사본(${id})이 남아 있습니다. 확인해 주세요.`)
+    throw new StoreError('conflict', t(`A copy of an earlier edit (${id}) is still there. Please check it.`, `이전 수정의 사본(${id})이 남아 있습니다. 확인해 주세요.`))
   }
   for (let attempt = 0; attempt < 5; attempt++) {
     const seen = read(path)
@@ -325,7 +326,7 @@ export function changeField(
     }
     // The agent wrote into the copy we moved. Bring that back, unless it also wrote after our link.
     if (linked && !read(path).equals(Buffer.from(next))) {
-      throw new StoreError('conflict', '에이전트가 같은 파일을 쓰는 중입니다. 다시 시도해 주세요.')
+      throw new StoreError('conflict', t('An agent is writing the same file. Please try again.', '에이전트가 같은 파일을 쓰는 중입니다. 다시 시도해 주세요.'))
     }
     if (linked) {
       fs.renameSync(old, path)
@@ -333,7 +334,7 @@ export function changeField(
       restore(old, path)
     }
   }
-  throw new StoreError('conflict', '파일이 계속 바뀌고 있습니다. 잠시 뒤 다시 시도해 주세요.')
+  throw new StoreError('conflict', t('The file keeps changing. Please try again in a moment.', '파일이 계속 바뀌고 있습니다. 잠시 뒤 다시 시도해 주세요.'))
 }
 
 function restore(old: string, path: string): void {
@@ -367,7 +368,7 @@ export function addEntry(
   try {
     const text = Buffer.from(formatEntry(full))
     if (fs.fstatSync(fd).size + text.length > MAX_BYTES) {
-      throw new StoreError('too_large', `${id}.user.md가 256 KiB를 넘습니다.`)
+      throw new StoreError('too_large', t(`${id}.user.md would be larger than 256 KiB.`, `${id}.user.md가 256 KiB를 넘습니다.`))
     }
     fs.writeFileSync(fd, text)
     fs.fsyncSync(fd)

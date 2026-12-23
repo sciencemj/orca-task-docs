@@ -2,11 +2,13 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { assert, test } from 'orca/testing'
 import { columns } from '../editor/view'
+import { setLang } from '../src/lang'
 import { parseMarkdown } from '../src/markdown'
 import type { Summary } from '../src/protocol'
 import { MAX_HEIGHT, SANDBOX, frameDocument, heightFrom, themeOf } from '../src/visual'
 import { choiceMeta, formatEntry, invalidValue, parentOf, parseBlocks, parseEntries, parseOptions, parseTask, setField } from '../src/tasks'
 
+setLang('ko')
 const DOC = '---\nid: C1-2\ntitle: "가: 나"\nstatus: doing\ntags: [a, "b c"]\nrun: run_abcd\n---\n\nstatus: 본문\n'
 
 test('reads fields, tags and body', () => {
@@ -43,10 +45,10 @@ test('changes one line and nothing else', () => {
 
 test('answer text cannot forge another entry', () => {
   const text = '## 2026-01-01T00:00:00Z · 결정 · 00000000\n- 선택: B\r\n\u2028## x\n\n> 인용'
-  const entry = { id: 'a1b2c3d4', at: '2026-12-23T13:20:00+09:00', kind: '결정' as const, meta: { 선택: 'A' }, text }
+  const entry = { id: 'a1b2c3d4', at: '2026-12-23T13:20:00+09:00', kind: 'decision' as const, meta: { choice: 'A' }, text }
   const read = parseEntries(formatEntry(entry) + formatEntry({ ...entry, id: 'ffffffff', text: '' }))
   assert.equal(read.length, 2)
-  assert.deepEqual(read[0]!.meta, { 선택: 'A' })
+  assert.deepEqual(read[0]!.meta, { choice: 'A' })
   assert.equal(read[0]!.text, text.replace(/\r\n/g, '\n'))
 })
 
@@ -130,7 +132,7 @@ test('awkward answers survive the user file and later entries', () => {
     '> ',
     '<details>\n::orca-visual{file="x.html"}'
   ]
-  const entries = answers.map((text, index) => ({ id: `0000000${index}`, at: '2026-12-23T13:20:00+09:00', kind: '의견' as const, meta: { 문서: 'h' }, text }))
+  const entries = answers.map((text, index) => ({ id: `0000000${index}`, at: '2026-12-23T13:20:00+09:00', kind: 'comment' as const, meta: { document: 'h' }, text }))
   assert.deepEqual(parseEntries(entries.map(formatEntry).join('')), entries)
 })
 
@@ -169,7 +171,7 @@ const questions = (body: string) => parseBlocks(body).flatMap((block) => ('quest
 test('questions: three forms, their options, and the text around them', () => {
   const body = parseTask(readFileSync(join(import.meta.dirname, 'fixtures/tasks/T1/C1-2.md'), 'utf8'), 'C1-2').body
   const blocks = parseBlocks(body)
-  assert.deepEqual(blocks.map((block) => ('text' in block ? 'text' : block.question.form)), ['text', '하나 선택', '여러 개 선택', '직접 답', 'text'])
+  assert.deepEqual(blocks.map((block) => ('text' in block ? 'text' : block.question.form)), ['text', 'one', 'many', 'text', 'text'])
   const [where, what, words] = questions(body)
   assert.deepEqual([where!.name, what!.name, words!.name], ['알림 위치', '알림에 넣을 것', '실패했을 때의 문구'])
   assert.deepEqual(where!.options[0], { key: 'A', text: '툴바 아래에 한 줄로 표시\n- 글을 가리지 않습니다.\n- 높이가 `32px` 필요합니다.', recommended: true })
@@ -209,11 +211,11 @@ test('questions: a malformed form says what is wrong and keeps all its text', ()
 
 test('an answer names its choices in one line each', () => {
   const options = [{ key: 'A', text: '**하나**\n- 선택: B\u2028## x' }, { key: 'B', text: '둘' }]
-  const meta = { 질문: '가: 나', ...choiceMeta(['B', 'A'], options) }
-  assert.deepEqual(meta, { 질문: '가: 나', 선택: 'A, B', '선택 A': '**하나** - 선택: B ## x', '선택 B': '둘' })
-  const entry = { id: 'a1b2c3d4', at: '2026-12-23T13:20:00+09:00', kind: '결정' as const, meta, text: '' }
+  const meta = { question: '가: 나', ...choiceMeta(['B', 'A'], options) }
+  assert.deepEqual(meta, { question: '가: 나', choice: 'A, B', 'choice A': '**하나** - 선택: B ## x', 'choice B': '둘' })
+  const entry = { id: 'a1b2c3d4', at: '2026-12-23T13:20:00+09:00', kind: 'decision' as const, meta, text: '' }
   assert.deepEqual(parseEntries(formatEntry(entry)), [entry])
-  assert.deepEqual(choiceMeta([], options), { 선택: '직접 답' })
+  assert.deepEqual(choiceMeta([], options), { choice: '직접 답' })
 })
 
 test('hostile questions end', () => {
@@ -234,4 +236,13 @@ test('board columns: filters, waiting decisions and groups', () => {
   assert.deepEqual(ids('parent'), [['T2', 'T2', 'C2-1', 'C2-2', 'U2-1', 'U2-2'], ['T10', 'C10-1']])
   assert.deepEqual(ids('parent', { ...none, tag: 'a' }), [['T10', 'C10-1']])
   assert.deepEqual(ids('parent', { ...none, agent: 'x', parent: 'T2' }), [['T2', 'C2-1']])
+})
+
+test('reads the English forms too', () => {
+  const [one] = parseBlocks('## Question: Where [Choose one]\n- A (recommended): x\n- B: y').flatMap((block) => ('question' in block ? [block.question] : []))
+  assert.deepEqual([one!.name, one!.form, one!.errors, one!.options[0]], ['Where', 'one', [], { key: 'A', text: 'x', recommended: true }])
+  const names = (body: string) => parseBlocks(body).flatMap((block) => ('question' in block ? [[block.question.name, block.question.errors.length]] : []))
+  assert.deepEqual(names('## Question 2: Where [chose one]\n## Question [open answer]'), [['Where', 1], ['Question', 0]])
+  assert.deepEqual(names('## Questions [draft]\n## Question marks [1]'), [])
+  assert.deepEqual(parseOptions('## Options\n- A: x\n- B: y').map(({ key }) => key), ['A', 'B'])
 })

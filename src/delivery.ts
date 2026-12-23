@@ -4,6 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
+import { t } from './lang'
 import { ID, RUN } from './tasks'
 
 export type Delivery = {
@@ -19,7 +20,7 @@ const quote = (value: string) => `'${value.replace(/'/g, `'\\''`)}'`
 /** Everything variable is an id with a fixed shape or a path we made; the text is in body.txt. */
 export function sendScript(run: string, id: string, dir: string): string {
   if (!RUN.test(run) || !ID.test(id)) {
-    throw new Error('run 또는 작업 ID 형식이 틀립니다.')
+    throw new Error(t('The run or task ID is malformed.', 'run 또는 작업 ID 형식이 틀립니다.'))
   }
   const file = (name: string) => quote(join(dir, name))
   return [
@@ -43,7 +44,7 @@ export function readOutcome(code: string, output: string): Outcome {
     return { state: 'sent', ...(typeof id === 'string' ? { messageId: id } : {}) }
   }
   const reason = answer?.error?.message ?? output.trim() ?? ''
-  return { state: 'failed', error: String(reason || `종료 코드 ${code.trim()}`).slice(0, 400) }
+  return { state: 'failed', error: String(reason || `${t('exit code', '종료 코드')} ${code.trim()}`).slice(0, 400) }
 }
 
 export async function deliver(
@@ -68,7 +69,7 @@ export async function deliver(
         return readOutcome(code, await readFile(join(dir, 'out.txt'), 'utf8'))
       }
       if (Date.now() > deadline) {
-        return { state: 'unknown', error: '터미널에서 제때 답이 오지 않았습니다.' }
+        return { state: 'unknown', error: t('The terminal did not answer in time.', '터미널에서 제때 답이 오지 않았습니다.') }
       }
       await new Promise((resolve) => setTimeout(resolve, 200))
     }

@@ -2,6 +2,7 @@ import { join } from 'node:path'
 import type { JsonValue, OrcaWorkerApi } from 'orca/worker'
 import { readAsset } from './assets'
 import { deliver, type Delivery } from './delivery'
+import { setLang, t } from './lang'
 import type { Board, SavedEntry, Summary } from './protocol'
 import {
   StoreError,
@@ -15,7 +16,7 @@ import {
   type Folder,
   type Loaded
 } from './store'
-import { ID, RUN, choiceMeta, parentOf, parseOptions, type Entry } from './tasks'
+import { ID, RUN, choiceMeta, formLabel, metaLabel, parentOf, parseOptions, type Entry } from './tasks'
 
 type Workspace = { id: string; path: string }
 type Where = {
@@ -46,7 +47,7 @@ export default async function activate(orca: OrcaWorkerApi) {
   const deliveries = ((await orca.storage.get('deliveries')) ?? {}) as Record<string, Delivery>
   for (const [key, { state }] of Object.entries(deliveries)) {
     if (state === 'sending') {
-      cutOff(key, '보내는 중에 플러그인이 다시 시작됐습니다.')
+      cutOff(key)
     }
   }
   const summaries = new Map<string, { version: string; summary: Omit<Summary, 'undelivered'> }>()
@@ -62,11 +63,11 @@ export default async function activate(orca: OrcaWorkerApi) {
     const start = workspaceId ?? (await orca.host.call('workspace.readContext'))?.workspaceId
     const current = workspaces.find(({ id }) => id === start)
     if (!current) {
-      throw new StoreError('invalid_params', '작업공간을 찾지 못했습니다.')
+      throw new StoreError('invalid_params', t('The workspace was not found.', '작업공간을 찾지 못했습니다.'))
     }
     const local = (hostId: string | null) => hostId === null || hostId === 'local'
     if (!local(current.hostId)) {
-      throw new StoreError('not_permitted', '원격 작업공간은 아직 지원하지 않습니다.')
+      throw new StoreError('not_permitted', t('Remote workspaces are not supported yet.', '원격 작업공간은 아직 지원하지 않습니다.'))
     }
     const siblings = current.projectId
       ? workspaces.filter((row) => row.projectId === current.projectId && local(row.hostId))
@@ -83,7 +84,7 @@ export default async function activate(orca: OrcaWorkerApi) {
       project: project?.name ?? current.name,
       places: siblings.map((row) => ({
         id: row.id,
-        label: row === original ? `${row.name} (원래 체크아웃)` : row.name
+        label: row === original ? `${row.name} ${t('(original checkout)', '(원래 체크아웃)')}` : row.name
       }))
     }
   }
@@ -111,7 +112,7 @@ export default async function activate(orca: OrcaWorkerApi) {
   }
 
   /** A send that stopped halfway may or may not have gone out, unless its answer was never saved. */
-  function cutOff(key: string, error: string): void {
+  function cutOff(key: string, error?: string): void {
     const [entryId, id, ...root] = key.split('\n').reverse()
     let saved = true
     try {
@@ -120,7 +121,7 @@ export default async function activate(orca: OrcaWorkerApi) {
       // Not readable now, so it may be there.
     }
     if (saved) {
-      deliveries[key] = { state: 'unknown', at: Date.now(), error }
+      deliveries[key] = { state: 'unknown', at: Date.now(), ...(error ? { error } : {}) }
     } else {
       delete deliveries[key]
     }
@@ -133,6 +134,7 @@ export default async function activate(orca: OrcaWorkerApi) {
   function summarize(root: string, id: string, version: string): Omit<Summary, 'undelivered'> {
     const cacheKey = `${root}\n${id}`
     const cached = summaries.get(cacheKey)
+    version += t('en', 'ko') // Errors are in one language.
     if (cached?.version === version) {
       return cached.summary
     }
@@ -249,7 +251,7 @@ export default async function activate(orca: OrcaWorkerApi) {
       try {
         const run = loadTask(workspace.path, id).fields.run ?? ''
         outcome = !RUN.test(run)
-          ? { state: 'failed', error: '문서에 run이 없거나 형식이 틀립니다.' }
+          ? { state: 'failed', error: t('The document has no run, or it is malformed.', '문서에 run이 없거나 형식이 틀립니다.') }
           : await deliver(orca, {
               workspaceId: workspace.id,
               run,
@@ -265,7 +267,10 @@ export default async function activate(orca: OrcaWorkerApi) {
   }
 
   const handle = (name: string, run: (input: any) => Promise<unknown>) =>
-    orca.panels.handle(name, async (input) => {
+    orca.panels.handle(name, async (input: any) => {
+      if (input?.lang) {
+        setLang(String(input.lang))
+      }
       try {
         return await run(input ?? {})
       } catch (error) {
@@ -306,7 +311,7 @@ export default async function activate(orca: OrcaWorkerApi) {
 
   handle('board.more', async ({ rev, from }) => {
     if (rev !== latest.rev) {
-      throw new StoreError('conflict', '읽는 사이 보드가 바뀌었습니다.')
+      throw new StoreError('conflict', t('The board changed while it was being read.', '읽는 사이 보드가 바뀌었습니다.'))
     }
     return { tasks: page(latest.tasks, Number(from)) }
   })
@@ -336,14 +341,14 @@ export default async function activate(orca: OrcaWorkerApi) {
 
   handle('field.set', async ({ workspaceId, id, key, from, to }) => {
     if (!['title', 'status', 'agent', 'tags'].includes(key)) {
-      throw new StoreError('invalid_params', '바꿀 수 없는 속성입니다.')
+      throw new StoreError('invalid_params', t('This property cannot be changed.', '바꿀 수 없는 속성입니다.'))
     }
     const root = (await locate(String(workspaceId))).workspace.path
     changeField(root, id, key, String(from), String(to))
     // A record for the case where an agent later overwrites the file from an older copy.
     try {
-      const meta = { 속성: key, 이전: String(from), 이후: String(to) }
-      addEntry(root, id, { kind: '변경', meta, text: '' })
+      const meta = { property: key, from: String(from), to: String(to) }
+      addEntry(root, id, { kind: 'change', meta, text: '' })
     } catch (error) {
       orca.log(`change to ${id} saved but not recorded: ${(error as Error).message}`)
     }
@@ -352,23 +357,23 @@ export default async function activate(orca: OrcaWorkerApi) {
 
   handle('answer.add', async ({ workspaceId, id, kind, choices = [], text, hash, question }) => {
     if (typeof text !== 'string' || text.length > MAX_ANSWER) {
-      throw new StoreError('invalid_params', `답은 ${MAX_ANSWER}자까지 쓸 수 있습니다.`)
+      throw new StoreError('invalid_params', t(`An answer can have up to ${MAX_ANSWER} characters.`, `답은 ${MAX_ANSWER}자까지 쓸 수 있습니다.`))
     }
-    if (kind !== '의견' && kind !== '결정') {
-      throw new StoreError('invalid_params', '알 수 없는 종류입니다.')
+    if (kind !== 'comment' && kind !== 'decision') {
+      throw new StoreError('invalid_params', t('Unknown kind of entry.', '알 수 없는 종류입니다.'))
     }
-    if (!Array.isArray(choices) || (kind === '의견' && (choices.length || question !== undefined))) {
-      throw new StoreError('invalid_params', '의견에는 선택지를 붙일 수 없습니다.')
+    if (!Array.isArray(choices) || (kind === 'comment' && (choices.length || question !== undefined))) {
+      throw new StoreError('invalid_params', t('A comment cannot have choices.', '의견에는 선택지를 붙일 수 없습니다.'))
     }
     if (choices.length === 0 && !text.trim()) {
-      throw new StoreError('invalid_params', '내용을 적어 주세요.')
+      throw new StoreError('invalid_params', t('Please write something.', '내용을 적어 주세요.'))
     }
     const { workspace } = await locate(String(workspaceId))
     const describe = () => {
       const task = loadTask(workspace.path, id)
       return {
-        ...(kind === '결정' ? decision(task, { choices, hash, question }) : {}),
-        문서: task.hash
+        ...(kind === 'decision' ? decision(task, { choices, hash, question }) : {}),
+        document: task.hash
       }
     }
     describe()
@@ -388,8 +393,8 @@ export default async function activate(orca: OrcaWorkerApi) {
   handle('answer.retry', async ({ workspaceId, id, entryId }) => {
     const { workspace } = await locate(String(workspaceId))
     const entry = loadTask(workspace.path, id).entries.find((candidate) => candidate.id === entryId)
-    if (!entry || entry.kind === '변경') {
-      throw new StoreError('invalid_params', '저장된 답을 찾지 못했습니다.')
+    if (!entry || entry.kind === 'change') {
+      throw new StoreError('invalid_params', t('The saved answer was not found.', '저장된 답을 찾지 못했습니다.'))
     }
     if (deliveries[keyOf(workspace.path, id, entryId)]?.state !== 'sending') {
       await begin(keyOf(workspace.path, id, entryId))
@@ -408,52 +413,56 @@ function decision(
     .flatMap((block) => ('question' in block ? [block.question] : []))
     .find(({ name, hash }) => name === answer.question && hash === answer.hash)
   if (answer.question === undefined ? whole !== answer.hash : !asked) {
-    throw new StoreError('conflict', '읽는 사이 질문이 바뀌었습니다. 다시 확인해 주세요.')
+    throw new StoreError('conflict', t('The question changed while you were reading it. Please look again.', '읽는 사이 질문이 바뀌었습니다. 다시 확인해 주세요.'))
   }
   if (!asked && (!id.startsWith('U') || blocks.length)) {
-    throw new StoreError('invalid_params', '어느 질문에 대한 답인지 알 수 없습니다.')
+    throw new StoreError('invalid_params', t('It is not clear which question this answers.', '어느 질문에 대한 답인지 알 수 없습니다.'))
   }
   const options = asked?.options ?? parseOptions(body)
   const keys = answer.choices.map(String)
   if (keys.some((key) => !options.some((option) => option.key === key))) {
-    throw new StoreError('invalid_params', '없는 선택지입니다.')
+    throw new StoreError('invalid_params', t('There is no such option.', '없는 선택지입니다.'))
   }
-  if (keys.length > 1 && asked?.form !== '여러 개 선택') {
-    throw new StoreError('invalid_params', '하나만 고를 수 있는 질문입니다.')
+  if (keys.length > 1 && asked?.form !== 'many') {
+    throw new StoreError('invalid_params', t('Only one option can be chosen here.', '하나만 고를 수 있는 질문입니다.'))
   }
   const earlier = entries.findLast(
-    ({ kind, meta }) => kind === '결정' && meta['질문'] === answer.question
+    ({ kind, meta }) => kind === 'decision' && meta.question === answer.question
   )
   return {
-    ...(asked ? { 질문: asked.name, 형식: asked.form } : {}),
+    ...(asked ? { question: asked.name, form: formLabel(asked.form) } : {}),
     ...choiceMeta(keys, options),
-    ...(earlier ? { '이전 답': earlier.id } : {}),
-    ...(asked ? { '질문 해시': asked.hash } : {})
+    ...(earlier ? { 'earlier answer': earlier.id } : {}),
+    ...(asked ? { 'question hash': asked.hash } : {})
   }
 }
 
 function messageBody(root: string, id: string, entry: Entry): string {
   if (!ID.test(id)) {
-    throw new StoreError('invalid_params', '작업 ID 형식이 틀립니다.')
+    throw new StoreError('invalid_params', t('The task ID is malformed.', '작업 ID 형식이 틀립니다.'))
   }
   const { meta } = entry
-  const did = meta['질문'] ? '의 질문에 답했습니다' : entry.kind === '결정' ? '에 결정을 남겼습니다' : '에 의견을 남겼습니다'
+  const did = meta.question
+    ? t(`answered a question in ${id}`, `${id}의 질문에 답했습니다`)
+    : entry.kind === 'decision'
+      ? t(`left a decision on ${id}`, `${id}에 결정을 남겼습니다`)
+      : t(`left a comment on ${id}`, `${id}에 의견을 남겼습니다`)
   const left = loadTask(root, id).blocks.flatMap((block) =>
     'question' in block && !block.question.answer ? [block.question.name] : []
   )
   return [
-    `사용자가 Task Docs에서 ${id}${did}.`,
-    `항목: ${entry.id} (${entry.at}). 이미 처리한 항목이면 무시하세요.`,
-    ...(meta['이전 답'] ? [`같은 질문의 이전 답(항목 ${meta['이전 답']})을 대신합니다.`] : []),
-    `파일: ${join(root, 'tasks', parentOf(id)!, `${id}.user.md`)}`,
+    t(`The user ${did} in Task Docs.`, `사용자가 Task Docs에서 ${did}.`),
+    t(`Entry: ${entry.id} (${entry.at}). Ignore it if you already handled this entry.`, `항목: ${entry.id} (${entry.at}). 이미 처리한 항목이면 무시하세요.`),
+    ...(meta['earlier answer'] ? [t(`It replaces the earlier answer to the same question (entry ${meta['earlier answer']}).`, `같은 질문의 이전 답(항목 ${meta['earlier answer']})을 대신합니다.`)] : []),
+    `${t('File', '파일')}: ${join(root, 'tasks', parentOf(id)!, `${id}.user.md`)}`,
     ...Object.entries(meta)
-      .filter(([key]) => /^(?:질문|형식|선택.*)$/.test(key))
-      .map(([key, value]) => `${key}: ${value}`),
-    ...(!meta['질문']
+      .filter(([key]) => /^(?:question|form|choice.*)$/.test(key))
+      .map(([key, value]) => `${metaLabel(key)}: ${value}`),
+    ...(!meta.question
       ? []
       : left.length
-        ? [`아직 답하지 않은 질문: ${left.join(', ')}`]
-        : ['이 문서의 질문에 모두 답했습니다.']),
+        ? [t('Questions still waiting for an answer: ', '아직 답하지 않은 질문: ') + left.join(', ')]
+        : [t('Every question in this document is answered.', '이 문서의 질문에 모두 답했습니다.')]),
     ...(entry.text ? ['', entry.text] : [])
   ].join('\n')
 }

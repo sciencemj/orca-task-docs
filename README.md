@@ -1,170 +1,181 @@
-# orca-task-docs
+# Task Docs
 
-작업 문서를 저장소 안의 마크다운 파일로 두고, Orca 안에서 칸반 보드와 문서로 보면서 결정과 의견을 남기는 Orca 플러그인입니다. 남긴 답은 파일에 저장되고 오케스트레이터에게 바로 전달됩니다.
+English | [한국어](README.ko.md)
 
-상태: 첫 버전. Orca 1.4.319에서 만들었고 1.4.259 이상이 필요합니다. 설계와 확인 범위는 [docs/design.md](docs/design.md)에 있습니다.
+An [Orca](https://www.onorca.dev) plugin that shows the Markdown task files in your repository as a kanban board and as documents. Agents write tasks and questions as plain files. You answer in the board, the answer is saved next to the task, and the orchestrator is told right away.
 
-## 할 수 있는 일
+![The task board: columns by status, with one decision and three questions waiting](images/cover.png)
 
-- **보드:** 상태별 또는 큰 작업(T)별로 카드를 봅니다. 태그, 담당, 큰 작업으로 거릅니다. 카드를 다른 상태로 끌면 파일의 `status`가 바뀝니다.
-- **문서:** 제목, 상태, 담당, 태그를 고치고, 본문의 작업 ID나 문서 링크를 눌러 이동합니다.
-- **마크다운:** 본문, 질문, 선택지, 내가 쓴 의견을 모두 마크다운으로 보여 줍니다. 프로젝트 안의 이미지와 HTML 화면(차트 등)도 문서 안에 나옵니다.
-- **질문과 답:** 에이전트가 문서에 넣은 질문에 답합니다. 하나 고르기, 여러 개 고르기, 직접 쓰기 중 에이전트가 정한 형식으로 나오고, 언제든 말을 덧붙이거나 직접 답할 수 있습니다. 질문이 없는 문서에도 의견을 남길 수 있습니다. 입력창은 마크다운을 받고, 보내기 전에 "미리보기"로 볼 수 있습니다. "저장됨"과 "전달됨"을 따로 보여 주고, 전달에 실패하면 다시 보낼 수 있습니다.
-- **자동 반영:** 에이전트가 파일을 고치면 1~2초 안에 화면이 바뀝니다.
-- **오래된 작업:** 모두 끝났고 30일 동안 바뀌지 않은 큰 작업은 불러오지 않습니다. 보드 위쪽에 개수와 [불러오기]가 나옵니다. 파일은 옮기거나 고치지 않습니다.
+Status: first version. Built on Orca 1.4.319, needs 1.4.259 or later. The design and what has been tested are in [docs/design.md](docs/design.md) (Korean).
 
-## 보드 열기
+## What it does
 
-1. 플러그인을 불러옵니다. 이 저장소 폴더에서 실행하고, 안내에 나오는 접근 권한을 읽은 뒤 `--approve`가 붙은 명령을 다시 실행합니다.
+- **Board:** cards by status or by main task (T), filtered by tag, agent or main task. Drag a card to another column to change `status` in its file.
+- **Documents:** edit the title, status, agent and tags. Task IDs and document links in the text are clickable.
+- **Markdown:** documents, questions, options and your own comments are all rendered. Images and HTML pages (charts, for example) from the project show up inside the document.
+- **Questions and answers:** answer what an agent asks by choosing one option, choosing several, or writing. You can always add a note or write your own answer instead, and you can comment on any document. "Saved" and "Delivered" are shown separately. If delivery fails or cannot be confirmed, you can send the answer again.
+- **Live:** when an agent changes a file, the board follows within a second or two.
+- **Old tasks:** a main task that is completely done and has not changed for 30 days is not loaded. The board says how many there are and has a **Load** button. No file is moved or changed.
+
+The board is in Korean when Orca is, and in English otherwise.
+
+## Access
+
+Task Docs is a `trusted-worker` plugin: it runs its own code with your user account's access to the computer. It uses that to read and write files in `tasks/`, and to open a short background terminal that runs `orca orchestration send` to deliver your answer. It has no analytics and makes no network requests of its own.
+
+## Open a board
+
+1. Load the plugin. Run this in this repository's folder, read the access it lists, then run the command it prints with `--approve`.
 
    ```sh
    orca plugin dev load .
    ```
 
-2. 프로젝트에 이름이 `.taskboard`로 끝나는 빈 파일을 하나 만들고 Orca에서 엽니다. 내용은 쓰이지 않습니다.
+2. Create an empty file whose name ends in `.taskboard` in your project, and open it in Orca. Its content is never used.
 
    ```sh
    touch board.taskboard
    ```
 
-   탭의 `+` 메뉴에서 "작업 보드"를 골라도 됩니다.
+   You can also pick "Task board" from the `+` menu of the tabs.
 
-어느 worktree에서 열어도 기본으로 프로젝트의 원래 체크아웃에 있는 `tasks/`를 보여 줍니다. 오른쪽 위 "보드 위치"에서 바꿀 수 있습니다.
+From any worktree, the board shows `tasks/` in the project's original checkout. **Board from**, at the top right, changes that.
 
-## 에이전트가 작업 문서를 쓰는 방법
+To look around first, open [examples/board.taskboard](examples/board.taskboard) with the `examples` folder as its own project.
 
-아래 내용을 오케스트레이터의 지침에 넣으면 됩니다.
+## How agents write task documents
 
-1. 작업 문서는 원래 체크아웃의 `tasks/T<n>/<ID>.md`에 씁니다. 보통 파일처럼 만들고 고칩니다. 오케스트레이터만 고치고, 다른 에이전트는 결과를 `worker_done`으로 보고합니다.
-2. ID는 큰 작업 `T<n>`, 하위 작업 `<역할 글자><n>-<순번>`입니다. 역할 글자는 C 코더, D 디자이너, S 사운드, P 기획자, B 측정, R 리뷰, O 오케스트레이터, U 사용자 결정입니다. `C12-1`은 `tasks/T12/C12-1.md`에 둡니다.
-3. 파일 맨 위에 속성을 씁니다. 속성은 모두 한 줄입니다.
+Put the following in your orchestrator's instructions.
+
+1. Write task documents to `tasks/T<n>/<ID>.md` in the original checkout, as ordinary files. Only the orchestrator edits them. Other agents report results with `worker_done`.
+2. A main task is `T<n>`. A subtask is `<role letter><n>-<number>`. The role letters are C coder, D designer, S sound, P planner, B measurement, R review, O orchestrator and U user decision. `C12-1` goes in `tasks/T12/C12-1.md`.
+3. Start the file with its properties, each on one line.
 
    ```markdown
    ---
    id: C12-1
-   title: 저장 버튼 추가
+   title: Add a save button
    status: doing
    agent: coder
-   tags: [저장, UI]
+   tags: [saving, UI]
    run: run_67b0a1039e5e
    ---
 
-   ## 목표
+   ## Goal
 
-   ## 범위
+   ## Scope
 
-   ## 결과
+   ## Result
    ```
 
-   - `status`: `todo`, `doing`, `review`, `blocked`, `done` 중 하나
-   - `run`: 답을 받을 Run. `orca orchestration run-current`로 확인합니다. 없으면 사용자의 답이 저장만 되고 전달되지 않습니다.
-4. 사용자에게 물을 것은 문서 안에 질문으로 씁니다. 방법은 [아래](#사용자에게-묻기)에 있습니다. 다른 일과 상관없이 결정만 받을 때는 U 문서를 만듭니다. U 문서에는 `status`를 쓰지 않습니다.
+   - `status`: one of `todo`, `doing`, `review`, `blocked`, `done`
+   - `run`: the Run that receives answers. `orca orchestration run-current` prints it. Without it, answers are saved but not delivered.
+4. Ask the user by writing a question in the document, as described [below](#asking-the-user). For a decision that belongs to no other task, create a U document. U documents have no `status`.
+5. `<ID>.user.md` holds the user's answers. **Read it, never edit it.** When a `question` has several answers, the last `decision` entry counts.
+6. When a message says "The user … in Task Docs", read the file it names and carry on. Ignore an entry number you have already handled.
+7. Read a document again right before you edit it, and change only the part you mean to. The user may have changed its status or tags on the board.
 
-5. `<ID>.user.md`는 사용자의 답입니다. **읽기만 하고 고치지 않습니다.** 같은 `질문`에 답이 여러 번 있으면 마지막 `결정` 항목이 유효합니다.
-6. "사용자가 Task Docs에서 …" 메시지를 받으면 적힌 파일을 읽고 진행합니다. 같은 항목 번호를 이미 처리했으면 무시합니다.
-7. 문서를 고치기 직전에 다시 읽고, 바꿀 부분만 고칩니다. 사용자가 보드에서 상태나 태그를 바꿨을 수 있습니다.
+### Asking the user
 
-### 사용자에게 묻기
+Any task document can hold questions, as many as you like. **The brackets at the end of the heading decide the form of the answer.** A question runs to the next heading of the same or a higher level.
 
-어느 작업 문서에나 질문을 넣을 수 있고, 한 문서에 여러 개를 넣어도 됩니다. **제목 끝의 대괄호가 답 형식을 정합니다.** 질문은 다음 같은 단계(또는 더 큰) 제목 앞까지입니다.
-
-**하나 선택**
-
-```markdown
-## 질문: 알림 위치 [하나 선택]
-
-저장에 실패했을 때 알림을 **어디에** 보일까요?
-
-- A (추천): 툴바 아래에 한 줄로 표시
-  - 글을 가리지 않습니다.
-- B: 화면 오른쪽 아래에 잠깐 표시
-```
-
-**여러 개 선택**
+**Choose one**
 
 ```markdown
-## 질문: 알림에 넣을 것 [여러 개 선택]
+## Question: Where the notice goes [choose one]
 
-- A (추천): 실패한 이유
-- B (추천): **다시 시도** 버튼
-- C: 마지막으로 저장된 시각
+Where should the notice show up when saving **fails**?
+
+- A (recommended): One line under the toolbar
+  - It never covers the text.
+- B: A short message at the bottom right
 ```
 
-**직접 답**
+**Choose several**
 
 ```markdown
-## 질문: 실패했을 때의 문구 [직접 답]
+## Question: What the notice says [choose many]
 
-지금 문구는 "저장하지 못했습니다."입니다. 어떻게 바꿀까요?
+- A (recommended): Why it failed
+- B (recommended): A **Try again** button
+- C: When the last save worked
 ```
 
-- 선택지는 `- 기호: 설명`입니다. 기호는 글자나 숫자로 짧게 씁니다. 설명에는 마크다운과 들여 쓴 하위 목록을 쓸 수 있습니다. 추천하는 것은 기호 뒤에 `(추천)`을 붙입니다.
-- 질문 안에 `- 기호: 설명` 목록이 여럿이면 **마지막 목록**이 선택지입니다.
-- 질문 제목은 문서 안에서 서로 달라야 합니다. 답이 제목으로 연결됩니다.
-- 사용자는 선택지에 말을 덧붙이거나, 고르지 않고 직접 답할 수 있습니다. 답을 바꿀 수도 있으며 이전 답은 기록에 남습니다.
-- 질문이나 선택지를 고치면 그 질문은 다시 "답 대기"가 됩니다. 이미 답을 받은 질문은 고치지 말고, 다르게 묻고 싶으면 새 질문을 씁니다. 문서의 다른 부분은 고쳐도 됩니다.
-- 형식이 틀리면 문서는 그대로 보이고 질문에 이유가 나옵니다. 사용자는 직접 답할 수 있습니다.
-
-답은 `<ID>.user.md`에 아래처럼 저장되고, 같은 내용이 오케스트레이터에게 메시지로 갑니다. 메시지에는 아직 답하지 않은 질문도 나옵니다.
+**Write an answer**
 
 ```markdown
-## 2026-12-23T18:08:07+09:00 · 결정 · 3c350ba8
+## Question: Wording [open answer]
 
-- 질문: 알림에 넣을 것
-- 형식: 여러 개 선택
-- 선택: A, B
-- 선택 A: 실패한 이유
-- 선택 B: **다시 시도** 버튼
-- 질문 해시: 890c5ade1552d1a1
-- 문서: 0987c24832a7d82c
-
-> **이유**는 한 줄로 줄여 주세요.
+The text is now "Could not save." What would you change?
 ```
 
-고르지 않고 직접 쓴 답은 `선택: 직접 답`입니다. 예전 방식도 그대로 됩니다. U 문서에 형식이 붙은 질문이 없으면 `## 선택지` 목록에서 하나를 고릅니다([U1-1.md](test/fixtures/tasks/T1/U1-1.md)).
+- An option is `- key: description`. Keep the key to a short letter or number. The description can hold Markdown and an indented list. Put `(recommended)` after the key of an option you recommend.
+- If a question has several `- key: description` lists, the **last one** is the options.
+- Question titles in one document must differ, because answers are matched by title.
+- The user can add a note to a choice, or write an answer without choosing. They can also change an answer; the earlier one stays in the history.
+- Editing a question or its options makes it wait for an answer again. Leave answered questions alone, and write a new question to ask something else. Other parts of the document can change freely.
+- If the form is wrong, the document still shows and the question says why. The user can still write an answer.
 
-### 본문에 쓸 수 있는 것
-
-본문, U 문서의 질문과 선택지, 사용자의 의견은 GitHub 방식 마크다운(GFM)입니다. 제목, 목록, 할 일, 표와 정렬, 인용, 코드, 링크, 취소선을 쓸 수 있습니다. 작업 ID(`C12-1`)는 저절로 링크가 됩니다. 속성의 `title`은 마크다운이 아닌 일반 글자입니다.
-
-**이미지**는 문서 위치에서 시작하는 상대 경로로 넣습니다.
+Answers are saved in `<ID>.user.md` as below, and the orchestrator gets the same content as a message, along with the questions that are still open.
 
 ```markdown
-![저장 흐름](assets/save-flow.png)
+## 2026-12-23T18:08:07+09:00 · decision · 3c350ba8
+
+- question: What the notice says
+- form: choose many
+- choice: A, B
+- choice A: Why it failed
+- choice B: A **Try again** button
+- question hash: 890c5ade1552d1a1
+- document: 0987c24832a7d82c
+
+> Keep the **reason** to one line.
 ```
 
-- png, jpg, gif, webp, svg를 8 MB까지 보여 줍니다. 누르면 커집니다.
-- 프로젝트 폴더 밖의 파일은 열지 않습니다. 보여 줄 수 없으면 이유와 경로가 나옵니다.
-- 웹 이미지는 불러오지 않고 주소를 링크로 보여 줍니다. 꼭 보여야 하면 파일로 저장해 넣습니다.
+An answer written without choosing has `choice: own answer`. A U document can also ask one question the short way, with a `## Options` list and no brackets: see [U12-1.md](examples/tasks/T12/U12-1.md).
 
-**HTML 화면**은 Orca 채팅과 같은 문법으로, 한 줄에 따로 적습니다. `file`은 문서에서 시작하는 상대 경로이고 `title`은 생략할 수 있습니다.
+In a Korean Orca the plugin writes these files and messages in Korean. It always reads both languages, in documents and in answers.
+
+### What a document can show
+
+Documents, questions, options and comments are GitHub Flavored Markdown: headings, lists, task lists, tables with alignment, quotes, code, links and strikethrough. Task IDs such as `C12-1` become links by themselves. The `title` property is plain text.
+
+**Images** use a path relative to the document.
+
+```markdown
+![Save flow](assets/save-flow.png)
+```
+
+- png, jpg, gif, webp and svg up to 8 MB. Click to enlarge.
+- Files outside the project folder are not opened. If an image cannot be shown, the reason and path appear instead.
+- Web images are not loaded; their address is shown as a link. Save the file in the project if it has to be visible.
+
+**HTML pages** use the same syntax as Orca chat, on a line of their own. `file` is relative to the document and `title` is optional.
 
 ```text
-::orca-visual{file="save-time.html" title="저장 방식별 걸린 시간"}
+::orca-visual{file="save-time.html" title="Time per save"}
 ```
 
-짧은 화면은 파일 없이 코드 블록에 바로 쓸 수 있습니다. 언어 이름 뒤에 `orca-visual`을 붙입니다.
+A short page can go straight into a code block, with `orca-visual` after the language.
 
 ````markdown
-```html orca-visual title="성공률"
-<p style="color:var(--foreground,#171717)">저장 성공률 <b>99.2%</b></p>
+```html orca-visual title="Success rate"
+<p style="color:var(--foreground,#171717)">Saves that worked: <b>99.2%</b></p>
 ```
 ````
 
-- `orca-visual`이 없는 `html` 블록은 지금처럼 코드로 보입니다.
-- 한 파일은 512 KB까지, 한 문서에 8개까지 보여 줍니다.
-- 스타일, 스크립트, 데이터는 모두 HTML 안에 넣습니다. **네트워크가 막혀 있어 CDN 라이브러리와 웹 글꼴은 쓸 수 없습니다.** 이미지는 `data:` 주소만 됩니다. Orca 채팅용 화면에 CDN이나 로컬 이미지가 있다면 고쳐야 합니다.
-- 색은 Orca 채팅과 같은 이름을 씁니다: `var(--foreground,#171717)`, `var(--muted)`, `var(--border)`, `var(--chart-1)`~`var(--chart-5)` 등.
-- 높이는 내용에 맞춰집니다. `100vh`는 쓰지 않습니다.
-- 화면에서 답을 보내거나 작업을 바꿀 수는 없습니다. 사용자의 답이 필요하면 U 문서에 선택지로 씁니다.
+- An `html` block without `orca-visual` stays code.
+- Up to 512 KB per file and 8 pages per document.
+- Put all styles, scripts and data in the HTML. **The network is blocked, so CDN libraries and web fonts do not work.** Images work only as `data:` addresses.
+- Colors have the same names as in Orca chat: `var(--foreground,#171717)`, `var(--muted)`, `var(--border)`, `var(--chart-1)` to `var(--chart-5)` and so on.
+- The height follows the content. Do not use `100vh`.
+- A page cannot send answers or change tasks. Use a question for that.
 
-문장 안에서는 `<br>`, `<kbd>`, `<sub>`, `<sup>`, `<mark>`, `<details>`와 `<summary>` 같은 간단한 태그가 속성 없이 동작합니다. 나머지 태그는 글자 그대로 보입니다.
+Simple tags such as `<br>`, `<kbd>`, `<sub>`, `<sup>`, `<mark>`, `<details>` and `<summary>` work inside text, without attributes. Other tags show as written. Your own comments show images but never run HTML pages.
 
-사용자의 의견에서는 이미지까지 보이고 HTML 화면은 실행되지 않습니다.
+An English example project is in [examples/tasks](examples/tasks). [C12-2.md](examples/tasks/T12/C12-2.md) has all three forms of question. Korean examples, including every Markdown feature, are in [test/fixtures/tasks](test/fixtures/tasks); `C2-1.md` there is wrong on purpose.
 
-모든 문법을 쓴 예시는 [D1-2.md](test/fixtures/tasks/T1/D1-2.md), 이미지와 차트가 있는 질문은 [U1-2.md](test/fixtures/tasks/T1/U1-2.md), 답 형식 세 가지는 [C1-2.md](test/fixtures/tasks/T1/C1-2.md)입니다. 다른 예제는 [test/fixtures/tasks](test/fixtures/tasks)에 있습니다. `C2-1.md`는 일부러 틀리게 쓴 파일입니다.
-
-## 개발
+## Development
 
 ```sh
 orca plugin validate .
@@ -172,16 +183,22 @@ orca plugin check .
 orca plugin test .
 ```
 
-설치할 것은 없습니다. 마크다운 해석에 쓰는 [marked](https://github.com/markedjs/marked) 18.4.4(MIT)는 `vendor/`에 들어 있습니다. 플러그인을 불러온 상태에서 파일을 저장하면 바로 반영됩니다.
+There is nothing to install. The Markdown parser, [marked](https://github.com/markedjs/marked) 18.4.4 (MIT), is in `vendor/`. While the plugin is loaded, saved files take effect at once.
 
-| 위치 | 내용 |
+| Where | What |
 |---|---|
-| `src/tasks.ts` | 파일 형식 읽기와 쓰기 |
-| `src/store.ts` | 파일 접근, 경로 검사, 충돌 방지 |
-| `src/delivery.ts` | Orca 메시지 전달 |
-| `src/worker.ts` | 화면의 요청 처리 |
-| `src/markdown.ts` | 마크다운을 안전한 요소로 바꾸기 |
-| `src/assets.ts` | 문서가 가리키는 이미지와 HTML 파일 읽기 |
-| `src/visual.ts` | HTML 화면을 격리하는 틀 |
+| `src/lang.ts` | Choice of language |
+| `src/tasks.ts` | Reading and writing the file format |
+| `src/store.ts` | File access, path checks, conflict handling |
+| `src/delivery.ts` | Delivery through Orca |
+| `src/worker.ts` | Requests from the board |
+| `src/markdown.ts` | Markdown to safe elements |
+| `src/assets.ts` | Images and HTML files a document names |
+| `src/visual.ts` | The sandbox for HTML pages |
 | `vendor/` | marked |
-| `editor/` | 보드와 문서 화면 |
+| `editor/` | The board and the documents |
+| `examples/` | An example project |
+
+## License
+
+[MIT](LICENSE). The bundled marked has [its own license](vendor/marked.LICENSE).

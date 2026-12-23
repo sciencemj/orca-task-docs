@@ -4,11 +4,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, assert, beforeEach, hostError, mockHost, mountWorker, test } from 'orca/testing'
 import { sendScript } from '../src/delivery'
+import { setLang } from '../src/lang'
 import type { Board, Doc } from '../src/protocol'
 import { hashOf, listTasks } from '../src/store'
 import * as main from '../src/worker'
 import { OLD_AFTER, OLD_ROUNDS } from '../src/worker'
 
+setLang('ko')
 const RUN = 'run_000000000000'
 let root = ''
 beforeEach(() => {
@@ -16,7 +18,10 @@ beforeEach(() => {
   fs.cpSync(join(import.meta.dirname, 'fixtures/tasks'), join(root, 'tasks'), { recursive: true })
   fs.mkdirSync(join(root, 'bin'))
 })
-afterEach(() => fs.rmSync(root, { recursive: true, force: true }))
+afterEach(() => {
+  setLang('ko')
+  fs.rmSync(root, { recursive: true, force: true })
+})
 
 /** Stands in for the orca CLI inside the terminal: records its arguments, then answers. */
 const fakeOrca = (answer: string, code: number) =>
@@ -51,7 +56,7 @@ async function settled(worker: Worker, id: string): Promise<Doc> {
   throw new Error('delivery never settled')
 }
 const decide = async (worker: Worker, text: string) =>
-  worker.request('answer.add', { workspaceId: 'w1', id: 'U1-1', kind: '결정', choices: ['A'], text, hash: (await doc(worker, 'U1-1')).hash })
+  worker.request('answer.add', { workspaceId: 'w1', id: 'U1-1', kind: 'decision', choices: ['A'], text, hash: (await doc(worker, 'U1-1')).hash })
 
 test('saves, delivers through a file, and closes the terminal', async () => {
   fakeOrca('{"ok":true,"result":{"message":{"id":"msg_1"}}}', 0)
@@ -95,7 +100,7 @@ test('keeps the answer when no terminal opens or the document has no run', async
   assert.equal((await settled(worker, 'U1-1')).entries[0]!.delivery!.state, 'failed')
   const file = join(root, 'tasks/T1/C1-1.md')
   fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(RUN, "x; touch pwned"))
-  await worker.request('answer.add', { workspaceId: 'w1', id: 'C1-1', kind: '의견', text: 'x', hash: '' })
+  await worker.request('answer.add', { workspaceId: 'w1', id: 'C1-1', kind: 'comment', text: 'x', hash: '' })
   assert.match((await settled(worker, 'C1-1')).entries[0]!.delivery!.error!, /run/)
   assert.equal(worker.host.callsOf('terminal.create').length, 1)
 })
@@ -119,9 +124,9 @@ test('refuses a decision on a question that changed, and unsafe requests', async
   fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('tags: [저장]', 'tags: [다름]'))
   assert.equal((await doc(worker, 'U1-1')).hash, hash)
   fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('자동 저장.', '저장 안 함.'))
-  await refuse('answer.add', { id: 'U1-1', kind: '결정', choices: ['A'], text: '', hash }, 'conflict')
-  await refuse('answer.add', { id: '../../x', kind: '의견', text: 'x', hash }, 'invalid_params')
-  await refuse('answer.add', { id: 'C1-1', kind: '결정', text: 'x', hash: (await doc(worker, 'C1-1')).hash }, 'invalid_params')
+  await refuse('answer.add', { id: 'U1-1', kind: 'decision', choices: ['A'], text: '', hash }, 'conflict')
+  await refuse('answer.add', { id: '../../x', kind: 'comment', text: 'x', hash }, 'invalid_params')
+  await refuse('answer.add', { id: 'C1-1', kind: 'decision', text: 'x', hash: (await doc(worker, 'C1-1')).hash }, 'invalid_params')
   await refuse('field.set', { id: 'C1-1', key: 'run', from: RUN, to: 'run_x' }, 'invalid_params')
   await refuse('field.set', { id: 'U1-1', key: 'status', from: '', to: 'done' }, 'invalid_params')
   await refuse('asset.get', { id: 'C1-1', path: '../../../x.png', offset: 0 }, 'not_permitted')
@@ -139,7 +144,7 @@ test('a property edit is written, recorded, and seen as a change', async () => {
   await worker.request('field.set', { workspaceId: 'w1', id: 'C1-1', key: 'status', from: 'doing', to: 'review' })
   const { fields, entries } = await doc(worker, 'C1-1')
   assert.equal(fields.status, 'review')
-  assert.deepEqual(entries[0]!.meta, { 속성: 'status', 이전: 'doing', 이후: 'review' })
+  assert.deepEqual(entries[0]!.meta, { property: 'status', from: 'doing', to: 'review' })
   assert.equal(((await worker.request('board.load', { workspaceId: 'w1', rev: before.rev })) as Board).unchanged, false)
   assert.equal(worker.host.callsOf('terminal.create').length, 0)
 })
@@ -153,7 +158,7 @@ test('answers to several questions: each its own, changed, and never moved to a 
   const answer = (index: number, choices: string[], text = '', from?: Doc) =>
     doc(worker, 'C1-2').then((now) => {
       const { name, hash } = asked(from ?? now)[index]!
-      return worker.request('answer.add', { workspaceId: 'w1', id: 'C1-2', kind: '결정', choices, text, hash, question: name })
+      return worker.request('answer.add', { workspaceId: 'w1', id: 'C1-2', kind: 'decision', choices, text, hash, question: name })
     })
   const open = async () => ((await worker.request('board.load', {})) as Extract<Board, { unchanged: false }>).tasks.find(({ id }) => id === 'C1-2')!.open
   assert.equal(await open(), 3)
@@ -163,7 +168,7 @@ test('answers to several questions: each its own, changed, and never moved to a 
   let now = await settled(worker, 'C1-2')
   assert.deepEqual([await open(), now.open], [1, 1])
   const { meta, text } = now.entries[1]!
-  assert.deepEqual([meta['질문'], meta['형식'], meta['선택'], meta['선택 A'], meta['선택 B'], text], ['알림에 넣을 것', '여러 개 선택', 'A, B', '실패한 이유', '**다시 시도** 버튼', '시각은 필요 없습니다.'])
+  assert.deepEqual([meta.question, meta.form, meta.choice, meta['choice A'], meta['choice B'], text], ['알림에 넣을 것', '여러 개 선택', 'A, B', '실패한 이유', '**다시 시도** 버튼', '시각은 필요 없습니다.'])
   const body = fs.readFileSync(join(root, 'bin/body'), 'utf8')
   for (const line of ['C1-2의 질문에 답했습니다', '질문: 알림에 넣을 것', '선택: A, B', '선택 B: **다시 시도** 버튼', '아직 답하지 않은 질문: 실패했을 때의 문구', '시각은 필요 없습니다.']) assert.ok(body.includes(line), line)
 
@@ -171,7 +176,7 @@ test('answers to several questions: each its own, changed, and never moved to a 
   await answer(0, ['B'])
   now = await settled(worker, 'C1-2')
   assert.equal(now.entries.length, 3)
-  assert.equal(now.entries[2]!.meta['이전 답'], now.entries[0]!.id)
+  assert.equal(now.entries[2]!.meta['earlier answer'], now.entries[0]!.id)
   assert.equal(asked(now)[0]!.answer, now.entries[2]!.id)
   assert.match(fs.readFileSync(join(root, 'bin/body'), 'utf8'), /이전 답\(항목 [0-9a-f]{8}\)을 대신합니다/)
   await answer(2, [], '저장 실패')
@@ -183,7 +188,7 @@ test('answers to several questions: each its own, changed, and never moved to a 
   assert.equal(await open(), 0)
   fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('B: 화면 오른쪽 아래에', 'B: 화면 왼쪽 아래에'))
   now = await doc(worker, 'C1-2')
-  assert.deepEqual([now.open, asked(now)[0]!.answer, now.entries[2]!.meta['선택 B']], [1, null, '화면 오른쪽 아래에 잠깐 표시'])
+  assert.deepEqual([now.open, asked(now)[0]!.answer, now.entries[2]!.meta['choice B']], [1, null, '화면 오른쪽 아래에 잠깐 표시'])
   await assert.rejects(answer(0, ['B'], '', before), (error: any) => error.code === 'conflict')
   for (const [index, choices] of [[0, ['A', 'B']], [0, ['Z']], [2, ['A']]] as [number, string[]][]) {
     await assert.rejects(answer(index, choices, 'x'), (error: any) => error.code === 'invalid_params')
@@ -282,7 +287,7 @@ async function dying(dead: () => boolean) {
 test('killed right after the answer is saved: unknown, never left out, and sent again only by hand', async () => {
   const file = join(finished('50', 400, { 'C50-1.md': `---\nid: C50-1\ntitle: x\nstatus: done\nrun: ${RUN}\n---\n` }), 'C50-1.user.md')
   const { worker, disk } = await dying(() => fs.existsSync(file))
-  void worker.request('answer.add', { workspaceId: 'w1', id: 'C50-1', kind: '의견', text: '꼭 읽어 주세요', hash: '' }).catch(() => {})
+  void worker.request('answer.add', { workspaceId: 'w1', id: 'C50-1', kind: 'comment', text: '꼭 읽어 주세요', hash: '' }).catch(() => {})
   for (let i = 0; i < 100 && !fs.existsSync(file); i++) await new Promise((resolve) => setTimeout(resolve, 10))
   assert.match(fs.readFileSync(file, 'utf8'), /꼭 읽어 주세요/)
   age(join(root, 'tasks/T50'), 400)
@@ -328,4 +333,36 @@ test('a board too large for one answer arrives in pages', async () => {
   assert.ok(board.tasks.length < board.total && JSON.stringify(board).length < 1024 * 1024)
   assert.equal(new Set(tasks.map(({ id }) => id)).size, board.total)
   await assert.rejects(worker.request('board.more', { rev: 'x', from: 0 }), (error: any) => error.code === 'conflict')
+})
+
+test('in an English Orca everything the plugin writes is English, and answers in either language count', async () => {
+  fakeOrca('{"ok":true,"result":{}}', 0)
+  fs.cpSync(join(import.meta.dirname, '../examples/tasks'), join(root, 'tasks'), { recursive: true })
+  const worker = await setup()
+  const board = await load(worker, { lang: 'en-US' })
+  const examples = fs.readdirSync(join(import.meta.dirname, '../examples/tasks'), { recursive: true }) as string[]
+  const ids = examples.flatMap((path) => /([A-Z][\d-]+)\.md$/.exec(path)?.[1] ?? [])
+  assert.ok(ids.length >= 10)
+  for (const id of ids) assert.equal(board.tasks.find((task) => task.id === id)?.error, '', id)
+  assert.match(board.tasks.find(({ id }) => id === 'C2-1')!.error, /^Not a one-line/)
+
+  const id = 'C12-2'
+  const file = join(root, `tasks/T12/${id}.user.md`)
+  const answer = async (index: number, choices: string[], text: string, lang: string) => {
+    const { name, hash } = asked(await doc(worker, id))[index]!
+    await worker.request('answer.add', { workspaceId: 'w1', id, kind: 'decision', choices, text, hash, question: name, lang })
+    return settled(worker, id)
+  }
+  assert.deepEqual(asked(await doc(worker, id)).map(({ form }) => form), ['one', 'many', 'text'])
+  await answer(0, ['A'], 'Fine.', 'en')
+  const saved = fs.readFileSync(file, 'utf8')
+  assert.match(saved, /· decision ·[^]*- form: choose one\n- choice: A\n- choice A: /)
+  assert.ok(!/[가-힣]/.test(saved + fs.readFileSync(join(root, 'bin/body'), 'utf8')))
+  assert.match(fs.readFileSync(join(root, 'bin/body'), 'utf8'), /The user answered a question in C12-2 in Task Docs\./)
+  await answer(1, ['A', 'B'], '', 'ko')
+  assert.match(fs.readFileSync(file, 'utf8'), /· 결정 ·[^]*- 형식: 여러 개 선택\n- 선택: A, B\n- 선택 A: /)
+  const now = await doc(worker, id)
+  assert.deepEqual([now.open, now.entries.map(({ kind, meta }) => [kind, meta.choice])], [1, [['decision', 'A'], ['decision', 'A, B']]])
+  const wrong = worker.request('answer.add', { workspaceId: 'w1', id, kind: 'comment', text: '', hash: '', lang: 'en' })
+  await assert.rejects(wrong, /Please write something/)
 })

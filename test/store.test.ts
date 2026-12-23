@@ -3,8 +3,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, assert, beforeEach, test } from 'orca/testing'
 import { MAX_HTML, MAX_IMAGE, readAsset } from '../src/assets'
+import { setLang } from '../src/lang'
 import { addEntry, changeField, listTasks, loadTask } from '../src/store'
 
+setLang('ko')
 let root = ''
 let file = ''
 beforeEach(() => {
@@ -83,8 +85,8 @@ test('puts a file back after a crash in the middle of a change', () => {
 
 test('answers go to the user file and never touch the agent file', () => {
   const before = text()
-  addEntry(root, 'C1-1', { kind: '의견', meta: {}, text: '첫째' })
-  addEntry(root, 'C1-1', { kind: '의견', meta: {}, text: '둘째\n## 줄' })
+  addEntry(root, 'C1-1', { kind: 'comment', meta: {}, text: '첫째' })
+  addEntry(root, 'C1-1', { kind: 'comment', meta: {}, text: '둘째\n## 줄' })
   assert.deepEqual(loadTask(root, 'C1-1').entries.map((entry) => entry.text), ['첫째', '둘째\n## 줄'])
   assert.equal(text(), before)
 })
@@ -95,15 +97,15 @@ test('never leaves tasks/: bad ids and symlinks at every level', () => {
   fs.writeFileSync(join(outside, 'secret.md'), '---\nid: C1-9\ntitle: 비밀\nstatus: todo\n---\n')
   for (const id of ['../../outside/secret', '/etc/passwd', 'C1-1/../../x', '', 'C1-1.md']) {
     assert.throws(() => loadTask(root, id), code('invalid_params'))
-    assert.throws(() => addEntry(root, id, { kind: '의견', meta: {}, text: 'x' }), code('invalid_params'))
+    assert.throws(() => addEntry(root, id, { kind: 'comment', meta: {}, text: 'x' }), code('invalid_params'))
   }
   fs.symlinkSync(join(outside, 'secret.md'), join(root, 'tasks/T1/C1-9.md'))
   assert.throws(() => loadTask(root, 'C1-9'), code('not_permitted'))
   assert.throws(() => changeField(root, 'C1-9', 'status', 'todo', 'done'), code('not_permitted'))
   fs.symlinkSync(join(outside, 'secret.md'), join(root, 'tasks/T1/C1-1.user.md'))
-  assert.throws(() => addEntry(root, 'C1-1', { kind: '의견', meta: {}, text: 'x' }), code('not_permitted'))
+  assert.throws(() => addEntry(root, 'C1-1', { kind: 'comment', meta: {}, text: 'x' }), code('not_permitted'))
   fs.symlinkSync(join(outside, 'T1'), join(root, 'tasks/T7'))
-  assert.throws(() => addEntry(root, 'T7', { kind: '의견', meta: {}, text: 'x' }), code('not_permitted'))
+  assert.throws(() => addEntry(root, 'T7', { kind: 'comment', meta: {}, text: 'x' }), code('not_permitted'))
   const { folders, problems: top } = listTasks(root)
   const files = folders.flatMap((folder) => folder.files)
   const problems = [...top, ...folders.flatMap((folder) => folder.problems)]

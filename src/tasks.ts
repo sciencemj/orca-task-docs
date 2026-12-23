@@ -1,4 +1,6 @@
 // The file format, shared by the worker and the board. No Node and no DOM in here.
+// Documents and answers may be written in English or Korean; both are always read.
+import { t } from './lang'
 
 export const STATUSES = ['todo', 'doing', 'review', 'blocked', 'done'] as const
 export const EDITABLE = ['title', 'status', 'agent', 'tags'] as const
@@ -16,6 +18,8 @@ export type Task = {
   fields: Record<string, string>
   body: string
   errors: string[]
+  /** Some error is in how the properties are written, so rewriting one of them is not safe. */
+  unreadable: boolean
 }
 
 const FRONTMATTER = /^\uFEFF?---[ \t]*\r?\n([\s\S]*?)(?:\r?\n)?---[ \t]*(?:\r?\n|$)/
@@ -45,7 +49,8 @@ export function normalize(key: string, raw: string): string {
 export function parseTask(text: string, id: string): Task {
   const match = FRONTMATTER.exec(text)
   if (!match) {
-    return { fields: {}, body: text, errors: ['맨 위에 --- 로 감싼 속성 영역이 없습니다.'] }
+    const error = t('There is no property block between --- lines at the top.', '맨 위에 --- 로 감싼 속성 영역이 없습니다.')
+    return { fields: {}, body: text, errors: [error], unreadable: true }
   }
   const fields: Record<string, string> = Object.create(null)
   const errors: string[] = []
@@ -55,30 +60,32 @@ export function parseTask(text: string, id: string): Task {
     }
     const field = FIELD.exec(line)
     if (!field) {
-      errors.push(`한 줄짜리 "키: 값"이 아닙니다: ${line.slice(0, 80)}`)
+      errors.push(t('Not a one-line "key: value": ', '한 줄짜리 "키: 값"이 아닙니다: ') + line.slice(0, 80))
     } else if (field[1]! in fields) {
-      errors.push(`${field[1]} 속성이 두 번 나옵니다.`)
+      errors.push(t(`${field[1]} is given twice.`, `${field[1]} 속성이 두 번 나옵니다.`))
     } else {
       fields[field[1]!] = normalize(field[1]!, field[2]!)
     }
   }
   if (fields.id !== id) {
-    errors.push(`id가 파일 이름(${id})과 다릅니다.`)
+    errors.push(t(`id does not match the file name (${id}).`, `id가 파일 이름(${id})과 다릅니다.`))
   }
+  const unreadable = errors.length > 0
   if (!fields.title) {
-    errors.push('title이 없습니다.')
+    errors.push(t('title is missing.', 'title이 없습니다.'))
   }
   if (!id.startsWith('U') && !(STATUSES as readonly string[]).includes(fields.status ?? '')) {
-    errors.push(`status는 ${STATUSES.join(', ')} 중 하나여야 합니다.`)
+    const known = STATUSES.join(', ')
+    errors.push(t(`status must be one of ${known}.`, `status는 ${known} 중 하나여야 합니다.`))
   }
-  return { fields, body: text.slice(match[0].length), errors }
+  return { fields, body: text.slice(match[0].length), errors, unreadable }
 }
 
 /** Rewrites one frontmatter line and keeps every other byte. */
 export function setField(text: string, key: EditableKey, value: string): string {
   const match = FRONTMATTER.exec(text)
   if (!match) {
-    throw new Error('속성 영역이 없습니다.')
+    throw new Error(t('There is no property block.', '속성 영역이 없습니다.'))
   }
   const line = `${key}: ${formatValue(key, value)}`
   const head = match[0]
@@ -103,16 +110,16 @@ function formatValue(key: EditableKey, value: string): string {
 /** The reason a value cannot be written, or null. */
 export function invalidValue(key: EditableKey, value: string): string | null {
   if (/[\u0000-\u001f\u007f\u2028\u2029]/.test(value) || value.length > 300) {
-    return '한 줄, 300자 이하로 적어 주세요.'
+    return t('Use one line of at most 300 characters.', '한 줄, 300자 이하로 적어 주세요.')
   }
   if (key === 'status' && !(STATUSES as readonly string[]).includes(value)) {
-    return '없는 상태입니다.'
+    return t('There is no such status.', '없는 상태입니다.')
   }
   if (key === 'title' && !value.trim()) {
-    return '제목을 비울 수 없습니다.'
+    return t('The title cannot be empty.', '제목을 비울 수 없습니다.')
   }
   if (key === 'tags' && /[[\]{}"'#:&*!|>%@`\\]/.test(value)) {
-    return '태그에는 글자, 숫자, 빈칸, -, _, /, . 만 쓸 수 있습니다.'
+    return t('Tags can only have letters, digits, spaces, -, _, / and .', '태그에는 글자, 숫자, 빈칸, -, _, /, . 만 쓸 수 있습니다.')
   }
   return null
 }
@@ -149,9 +156,9 @@ export type Option = { key: string; text: string; recommended?: true }
 /** One list of options, on lines `from` to `to`; `stray` are its items without a key. */
 type OptionList = { options: Option[]; from: number; to: number; stray: string[]; twice: string[] }
 
-// "- A: …", "- A (추천): …", and the ways people embolden it: "- **A**: …", "- **A:** …", "- **A: …**".
+// "- A: …", "- A (recommended): …", "- A (추천): …", and the ways people embolden it: "- **A**: …", "- **A:** …", "- **A: …**".
 const ITEM =
-  /^([-*+][ \t]+)(\*\*)?([\p{L}\p{N}]{1,12})(\*\*)?[ \t]{0,3}(\(추천\))?(\*\*)?[ \t]{0,3}[:：](\*\*)?[ \t]*(.*)$/u
+  /^([-*+][ \t]+)(\*\*)?([\p{L}\p{N}]{1,12})(\*\*)?[ \t]{0,3}(\((?:recommended|추천)\))?(\*\*)?[ \t]{0,3}[:：](\*\*)?[ \t]*(.*)$/iu
 
 function optionLists(lines: Line[]): OptionList[] {
   const lists: OptionList[] = []
@@ -200,12 +207,12 @@ function optionLists(lines: Line[]): OptionList[] {
   return lists
 }
 
-/** The one list of a U document written as "## 선택지". */
+/** The one list of a U document written as "## Options" or "## 선택지". */
 export function parseOptions(body: string): Option[] {
   let inside = false
   const lines = scan(body).filter(({ level, heading }) => {
     if (level === 1 || level === 2) {
-      inside = level === 2 && heading === '선택지'
+      inside = level === 2 && /^(?:options|선택지)$/i.test(heading)
       return false
     }
     return inside
@@ -216,8 +223,13 @@ export function parseOptions(body: string): Option[] {
   )
 }
 
-export const FORMS = ['하나 선택', '여러 개 선택', '직접 답'] as const
-export type Form = (typeof FORMS)[number]
+const FORMS: Record<'one' | 'many' | 'text', [english: string, korean: string]> = {
+  one: ['choose one', '하나 선택'],
+  many: ['choose many', '여러 개 선택'],
+  text: ['open answer', '직접 답']
+}
+export type Form = keyof typeof FORMS
+export const formLabel = (form: Form) => t(...FORMS[form])
 export type Question = {
   name: string
   form: Form
@@ -233,9 +245,11 @@ export type Question = {
 /** A document is Markdown with questions in it, in order. */
 export type Block = { text: string } | { question: Question }
 
-const squeeze = (text: string) => text.replace(/\s+/g, '')
+const squeeze = (text: string) => text.replace(/\s+/g, '').toLowerCase()
+const formOf = (label: string) =>
+  (Object.keys(FORMS) as Form[]).find((form) => FORMS[form].some((known) => squeeze(known) === squeeze(label)))
 
-/** "저장 방식 [하나 선택]" in two parts; no label when it does not end that way. */
+/** "Where to save [choose one]" in two parts; no label when it does not end that way. */
 function splitForm(heading: string): [title: string, label: string] {
   const open = heading.lastIndexOf('[')
   return heading.endsWith(']') && open >= 0
@@ -244,7 +258,7 @@ function splitForm(heading: string): [title: string, label: string] {
 }
 
 /**
- * A question is a heading that ends with its form, "## 질문: 저장 방식 [하나 선택]", and runs to the
+ * A question is a heading that ends with its form, "## Question: Where to save [choose one]", and runs to the
  * next heading of its level or above. Its options are the last list of "- A: …" items in it.
  */
 export function parseBlocks(body: string): Block[] {
@@ -256,8 +270,8 @@ export function parseBlocks(body: string): Block[] {
   for (let index = 0; index < lines.length; index++) {
     const { level, heading } = lines[index]!
     const [title, label] = level ? splitForm(heading) : ['', '']
-    const form = FORMS.find((known) => squeeze(known) === squeeze(label))
-    const asks = /^질문(?![\p{L}])/u.test(title)
+    const form = formOf(label)
+    const asks = /^(?:질문(?!\p{L})|question[ \t]{0,3}\d*[ \t]{0,3}(?:[:：.]|$))/iu.test(title)
     if (!label || (!form && !asks)) {
       continue
     }
@@ -266,28 +280,29 @@ export function parseBlocks(body: string): Block[] {
       end++
     }
     const inside = lines.slice(index + 1, end)
-    const name = title.replace(/^질문[ \t]{0,3}\d*[ \t]{0,3}[:：.]/, '').trim() || '질문'
+    const name = title.replace(/^(?:질문|question)[ \t]{0,3}\d*[ \t]{0,3}[:：.]/i, '').trim() || (/[가-힣]/.test(heading) ? '질문' : 'Question')
     const errors: string[] = []
     if (!form) {
-      errors.push(`"${label}"은(는) 없는 답 형식입니다. ${FORMS.join(', ')} 중 하나를 쓰세요.`)
+      const known = (Object.keys(FORMS) as Form[]).map(formLabel).join(', ')
+      errors.push(t(`"${label}" is not an answer form. Use one of: ${known}.`, `"${label}"은(는) 없는 답 형식입니다. ${known} 중 하나를 쓰세요.`))
     }
     if (names.has(name)) {
-      errors.push(`"${name}" 질문이 두 번 나옵니다. 제목을 서로 다르게 쓰세요.`)
+      errors.push(t(`The question "${name}" appears twice. Give each its own title.`, `"${name}" 질문이 두 번 나옵니다. 제목을 서로 다르게 쓰세요.`))
     }
-    if (inside.some((line) => FORMS.some((known) => line.heading.endsWith(`[${known}]`)))) {
-      errors.push('질문 안에 다른 질문이 있습니다. 두 제목의 # 개수를 같게 쓰세요.')
+    if (inside.some((line) => line.level > 0 && formOf(splitForm(line.heading)[1]))) {
+      errors.push(t('There is another question inside this one. Give both headings the same number of #.', '질문 안에 다른 질문이 있습니다. 두 제목의 # 개수를 같게 쓰세요.'))
     }
     names.add(name)
-    const list = form && form !== '직접 답' ? optionLists(inside).at(-1) : undefined
-    if (form && form !== '직접 답') {
+    const list = form && form !== 'text' ? optionLists(inside).at(-1) : undefined
+    if (form && form !== 'text') {
       if (!list) {
-        errors.push('선택지가 없습니다. 이 제목 아래에 "- A: 설명"처럼 적으세요.')
+        errors.push(t('There are no options. Write them under this heading like "- A: description".', '선택지가 없습니다. 이 제목 아래에 "- A: 설명"처럼 적으세요.'))
       } else {
-        if (list.options.length < 2) errors.push('선택지는 두 개 이상 적으세요.')
-        if (list.stray.length) errors.push(`기호가 없는 선택지가 있습니다: ${list.stray[0]!.slice(0, 60)}`)
-        if (list.twice.length) errors.push(`${list.twice[0]} 선택지가 두 번 나옵니다.`)
+        if (list.options.length < 2) errors.push(t('Write at least two options.', '선택지는 두 개 이상 적으세요.'))
+        if (list.stray.length) errors.push(t('An option has no key: ', '기호가 없는 선택지가 있습니다: ') + list.stray[0]!.slice(0, 60))
+        if (list.twice.length) errors.push(t(`Option ${list.twice[0]} appears twice.`, `${list.twice[0]} 선택지가 두 번 나옵니다.`))
         const bare = list.options.find(({ text }) => !text)
-        if (bare) errors.push(`${bare.key} 선택지에 설명이 없습니다.`)
+        if (bare) errors.push(t(`Option ${bare.key} has no description.`, `${bare.key} 선택지에 설명이 없습니다.`))
       }
     }
     if (index > start) {
@@ -297,7 +312,7 @@ export function parseBlocks(body: string): Block[] {
     blocks.push({
       question: {
         name,
-        form: form ?? '직접 답',
+        form: form ?? 'text',
         source: lines.slice(index, end).map((line) => line.text.trimEnd()).join('\n').trim(),
         heading: title,
         before: join(split ? inside.slice(0, split.from) : inside),
@@ -315,17 +330,35 @@ export function parseBlocks(body: string): Block[] {
   return blocks
 }
 
-export type EntryKind = '결정' | '의견' | '변경'
+const KINDS = { decision: '결정', comment: '의견', change: '변경' } as const
+export type EntryKind = keyof typeof KINDS
+/** What an entry says, as named here and in an English file, and in a Korean one. */
+const META: Record<string, string> = {
+  question: '질문',
+  form: '형식',
+  choice: '선택',
+  'earlier answer': '이전 답',
+  'question hash': '질문 해시',
+  document: '문서',
+  property: '속성',
+  from: '이전',
+  to: '이후'
+}
+const swap = (names: Record<string, string>) =>
+  Object.fromEntries(Object.entries(names).map(([name, korean]) => [korean, name]))
+const [KIND_OF, META_OF] = [swap(KINDS) as Record<string, EntryKind>, swap(META)]
+export const metaLabel = (key: string) =>
+  t(key, META[key] ?? key.replace(/^choice (?=.)/, '선택 '))
 export type Entry = {
   id: string
   at: string
   kind: EntryKind
-  /** 질문, 형식, 선택, 선택 A, 이전 답, 문서 and 질문 해시 (hashes), 속성, 이전, 이후 */
+  /** By the names in META, and "choice A" for the words of option A. */
   meta: Record<string, string>
   text: string
 }
 
-const ENTRY = /^## (\S+) · (결정|의견|변경) · ([0-9a-f]{8})$/
+const ENTRY = /^## (\S+) · (decision|comment|change|결정|의견|변경) · ([0-9a-f]{8})$/
 
 /** What an entry says about its choices, one line per option so the file reads on its own. */
 export function choiceMeta(keys: string[], options: Option[]): Record<string, string> {
@@ -335,18 +368,18 @@ export function choiceMeta(keys: string[], options: Option[]): Record<string, st
     return line.length > 500 ? `${line.slice(0, 499)}…` : line
   }
   return {
-    선택: chosen.map(({ key }) => key).join(', ') || '직접 답',
-    ...Object.fromEntries(chosen.map(({ key, text }) => [`선택 ${key}`, brief(text)]))
+    choice: chosen.map(({ key }) => key).join(', ') || t('own answer', '직접 답'),
+    ...Object.fromEntries(chosen.map(({ key, text }) => [`choice ${key}`, brief(text)]))
   }
 }
 
 /** User text is quoted line by line, so nothing in it can look like another entry. */
 export function formatEntry(entry: Entry): string {
-  const meta = Object.entries(entry.meta).map(([key, value]) => `- ${key}: ${value}`)
+  const meta = Object.entries(entry.meta).map(([key, value]) => `- ${metaLabel(key)}: ${value}`)
   const text = entry.text
     ? ['', ...entry.text.split(/\r\n|\n|\r/).map((line) => `> ${line}`)]
     : []
-  return [`## ${entry.at} · ${entry.kind} · ${entry.id}`, '', ...meta, ...text, '', ''].join('\n')
+  return [`## ${entry.at} · ${t(entry.kind, KINDS[entry.kind])} · ${entry.id}`, '', ...meta, ...text, '', ''].join('\n')
 }
 
 export function parseEntries(text: string): Entry[] {
@@ -356,7 +389,7 @@ export function parseEntries(text: string): Entry[] {
     const head = ENTRY.exec(line)
     const entry = entries.at(-1)
     if (head) {
-      const next = { at: head[1]!, kind: head[2] as EntryKind, id: head[3]!, meta: {}, text: '' }
+      const next = { at: head[1]!, kind: KIND_OF[head[2]!] ?? (head[2] as EntryKind), id: head[3]!, meta: {}, text: '' }
       entries.push(next)
       quoted.set(next, [])
     } else if (entry && line.startsWith('>')) {
@@ -364,7 +397,7 @@ export function parseEntries(text: string): Entry[] {
     } else if (entry) {
       const meta = /^- ([^:]+): (.*)$/.exec(line)
       if (meta) {
-        entry.meta[meta[1]!] = meta[2]!
+        entry.meta[META_OF[meta[1]!] ?? meta[1]!.replace(/^선택 (?=.)/, 'choice ')] = meta[2]!
       }
     }
   }

@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<title>저장 시간</title>
+<style>
+  .bar { display: grid; grid-template-columns: 90px 1fr 70px; gap: 12px; align-items: center; margin: 8px 0; color: var(--foreground, #171717) }
+  .bar i { display: block; height: 22px; border-radius: 4px; background: var(--chart-1, #2563eb); transition: width .25s }
+  .bar b { font-variant-numeric: tabular-nums; text-align: right }
+  button { font: inherit; padding: 4px 12px; border: 1px solid var(--border, #ccc); border-radius: var(--radius, 6px); background: transparent; color: inherit; cursor: pointer }
+  button[aria-pressed=true] { background: var(--accent, #eee); color: var(--accent-foreground, #171717) }
+</style>
+<button data-set="보통">보통 메모</button> <button data-set="큰 메모">큰 메모(1 MB)</button>
+<div id="chart"></div>
+<script>
+  const data = { '보통': [['자동 저장', 12], ['버튼 저장', 18], ['닫을 때', 31]], '큰 메모': [['자동 저장', 48], ['버튼 저장', 95], ['닫을 때', 160]] }
+  const show = (name) => {
+    const most = Math.max(...data[name].map(([, ms]) => ms))
+    chart.innerHTML = data[name].map(([label, ms]) => `<div class="bar"><span>${label}</span><i style="width:${ms / most * 100}%"></i><b>${ms} ms</b></div>`).join('')
+    document.querySelectorAll('button').forEach((button) => button.setAttribute('aria-pressed', button.dataset.set === name))
+  }
+  document.querySelectorAll('button').forEach((button) => (button.onclick = () => show(button.dataset.set)))
+  show('보통')
+</script>
+</html>

@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 200" width="720" height="200" font-family="Apple SD Gothic Neo, sans-serif" font-size="20" text-anchor="middle">
+  <rect width="720" height="200" rx="12" fill="#f4f6fa"/>
+  <g fill="#fff" stroke="#3b82f6" stroke-width="2"><rect x="40" y="60" width="160" height="80" rx="10"/><rect x="280" y="60" width="160" height="80" rx="10"/><rect x="520" y="60" width="160" height="80" rx="10"/></g>
+  <g fill="#1f2937"><text x="120" y="107">편집</text><text x="360" y="107">저장 중</text><text x="600" y="107">저장됨</text></g>
+  <g stroke="#3b82f6" stroke-width="3" fill="#3b82f6"><path d="M205 100h60"/><path d="M445 100h60"/><path d="m264 92 12 8-12 8zM504 92l12 8-12 8z"/></g>
+</svg>

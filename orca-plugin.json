@@ -1,0 +1,44 @@
+{
+  "manifestVersion": 2,
+  "id": "task-docs",
+  "name": "Task Docs",
+  "version": "0.1.0",
+  "description": "저장소의 tasks/ 마크다운을 칸반 보드와 문서로 보고, 결정과 의견을 오케스트레이터에게 전달합니다.",
+  "engines": {
+    "orca": ">=1.4.259"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "customEditors": [
+      {
+        "id": "board",
+        "title": "작업 보드",
+        "extensions": [
+          ".taskboard"
+        ],
+        "entry": "editor/main.ts",
+        "frame": "isolated"
+      }
+    ],
+    "newFiles": [
+      {
+        "id": "board",
+        "title": "작업 보드",
+        "extension": ".taskboard"
+      }
+    ]
+  },
+  "capabilities": [
+    {
+      "kind": "workspace:read"
+    },
+    {
+      "kind": "terminal:send"
+    },
+    {
+      "kind": "storage:own"
+    }
+  ]
+}

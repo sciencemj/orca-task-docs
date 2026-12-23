@@ -10,6 +10,28 @@
     "path": "images/cover.png",
     "alt": "The task board in Task Docs: columns by status, with one decision and three questions waiting for the user"
   },
+  "screenshots": [
+    {
+      "path": "images/answer.png",
+      "alt": "A question with option A chosen and a note being written below the options",
+      "caption": "Answer in the document"
+    },
+    {
+      "path": "images/questions.png",
+      "alt": "One question with two options chosen, and one with a written answer in preview",
+      "caption": "Choose several, or write your own"
+    },
+    {
+      "path": "images/history.png",
+      "alt": "The history of a document: three answers, each saved and delivered",
+      "caption": "See what arrived"
+    },
+    {
+      "path": "images/document.png",
+      "alt": "A finished task with a table and a bar chart of save times",
+      "caption": "Read results where the work is"
+    }
+  ],
   "engines": {
     "orca": ">=1.4.259"
   },

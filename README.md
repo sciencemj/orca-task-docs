@@ -19,6 +19,24 @@ Status: first version. Built on Orca 1.4.319, needs 1.4.259 or later. The design
 
 The board is in Korean when Orca is, and in English otherwise.
 
+## Screenshots
+
+**Answer in the document.** Pick an option, add a note if you like, and send.
+
+![A question with option A chosen and a note being written below the options](images/answer.png)
+
+**Choose several, or write your own.** The agent decides the form of each question. Answers take Markdown, with a preview.
+
+![One question with two options chosen, and one with a written answer in preview](images/questions.png)
+
+**See what arrived.** Every answer stays in the history, with "Saved" and "Delivered" shown separately.
+
+![The history of a document: three answers, each saved and delivered](images/history.png)
+
+**Read results where the work is.** Tables, images and charts show up inside the task.
+
+![A finished task with a table and a bar chart of save times](images/document.png)
+
 ## Access
 
 Task Docs is a `trusted-worker` plugin: it runs its own code with your user account's access to the computer. It uses that to read and write files in `tasks/`, and to open a short background terminal that runs `orca orchestration send` to deliver your answer. It has no analytics and makes no network requests of its own.

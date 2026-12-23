@@ -133,7 +133,51 @@ async function loadDoc(): Promise<void> {
   }
 }
 
-async function open(id: string | null): Promise<void> {
+/** What was opened, in order, as a browser keeps it; null is the board. */
+let trail: (string | null)[] = [null]
+let step = 0
+
+function open(id: string | null): Promise<void> {
+  if (id !== trail[step]) {
+    trail = [...trail.slice(0, step + 1), id]
+    step = trail.length - 1
+  }
+  return show(id)
+}
+
+function go(by: -1 | 1): void {
+  if (board && !dragging && step + by in trail) {
+    step += by
+    void show(trail[step]!)
+  }
+}
+
+// The side buttons of a mouse: 3 goes back, 4 goes forward.
+for (const type of ['mousedown', 'mouseup'] as const) {
+  window.addEventListener(type, (event) => {
+    if (event.button !== 3 && event.button !== 4) {
+      return
+    }
+    event.preventDefault() // Or the page itself may go back.
+    if (type === 'mouseup') {
+      go(event.button === 3 ? -1 : 1)
+    }
+  }, true)
+}
+
+// The keys of Orca's own browser. Mouse software on a Mac may turn the side buttons into a swipe,
+// which never reaches this frame, but it can send these keys instead.
+window.addEventListener('keydown', (event) => {
+  const mac = navigator.platform.startsWith('Mac')
+  const { altKey, ctrlKey, metaKey, shiftKey } = event
+  const by = ({ [mac ? 'BracketLeft' : 'ArrowLeft']: -1, [mac ? 'BracketRight' : 'ArrowRight']: 1 } as const)[event.code]
+  if (by && !ctrlKey && !shiftKey && metaKey === mac && altKey === !mac) {
+    event.preventDefault()
+    go(by)
+  }
+}, true)
+
+async function show(id: string | null): Promise<void> {
   const from = docId
   docId = id
   doc = null
@@ -220,6 +264,8 @@ function renderBar(): void {
     h('span', { className: 'grow' }),
     picker(t('Board from', '보드 위치'), place.id, places.map(({ id, label }) => [id, label]), async (workspaceId) => {
       board = { ...board!, place: { id: workspaceId, label: '' }, rev: '' }
+      trail = [null] // Those documents are of the other place.
+      step = 0
       await request('place.set', { workspaceId }).catch((error) => toast(reason(error)))
       void refresh()
     })
@@ -394,7 +440,7 @@ function startDrag(down: PointerEvent, node: HTMLElement, task: Summary): void {
 
 // Document. Its parts redraw separately, so a live refresh never touches a field being typed in.
 
-type Parts = { id: string; props: HTMLElement; body: HTMLElement; form: HTMLElement; history: HTMLElement; keys: Map<HTMLElement, string> }
+type Parts = { id: string; props: HTMLElement; body: HTMLElement; all: HTMLElement; form: HTMLElement; history: HTMLElement; keys: Map<HTMLElement, string> }
 let shown: Parts | null = null
 /** Answered questions the owner is answering again. */
 const reopened = new Set<string>()
@@ -409,16 +455,17 @@ function renderDoc(id: string): void {
   }
   if (shown?.id !== id) {
     const part = () => h('div')
-    shown = { id, props: part(), body: part(), form: part(), history: part(), keys: new Map() }
+    shown = { id, props: part(), body: part(), all: h('div', { className: 'dock' }), form: part(), history: part(), keys: new Map() }
     reopened.clear()
     barKey = ''
     bar.replaceChildren(back())
-    view.replaceChildren(h('article', { className: 'doc' }, shown.props, shown.body, shown.form, shown.history))
+    view.replaceChildren(h('article', { className: 'doc' }, shown.props, shown.body, shown.all, shown.form, shown.history))
   }
   const current = doc
   part(shown.props, [current.fields, current.errors, current.open, board!.tasks.filter((task) => parentOf(task.id) === parentOf(id)).map((task) => [task.id, task.fields.title])], () => properties(current))
   part(shown.form, [current.hash, current.errors.length > 0, current.blocks.length], () => answerForm(current))
   part(shown.history, [current.entries, current.fields, current.blocks], () => history(current))
+  renderAll(current)
   if (current.blocks.length === 0) {
     part(shown.body, [current.body, current.raw], () => content(current))
     return
@@ -657,9 +704,9 @@ function writer(id: string, draft: Draft, label: string, change: () => void) {
 }
 
 /** Saves an answer; what it was made from is cleared only once it is on disk. */
-async function submit(input: { id: string; kind: 'decision' | 'comment'; choices: string[]; text: string; hash: string; question?: string }, done: () => void): Promise<void> {
+async function submit(saving: Promise<unknown>, done: () => void): Promise<void> {
   try {
-    await request('answer.add', { workspaceId: board!.place.id, ...input })
+    await saving
     done()
   } catch (error) {
     toast(t(`Not saved. What you wrote is still here. ${reason(error)}`, `저장하지 못했습니다. 쓴 내용은 그대로 있습니다. ${reason(error)}`))
@@ -671,7 +718,53 @@ async function submit(input: { id: string; kind: 'decision' | 'comment'; choices
 const hint = (form: Asked['form']) =>
   ({ one: t('Choose one', '하나만 고르세요'), many: t('Choose any number', '여러 개 고를 수 있습니다'), text: t('Write your answer', '직접 써 주세요') })[form]
 
-function questionBox({ id, entries }: Doc, question: Asked, answer: SavedEntry | null, text: (source: string) => HTMLElement): HTMLElement {
+const picked = (entry: SavedEntry, options: Option[]) =>
+  options.filter(({ key }) => (entry.meta.choice ?? '').split(', ').includes(key)).map(({ key }) => key)
+
+/** A question's draft, which starts from the answer being changed, if any. */
+function questionDraft({ id, entries }: Doc, { name, hash, answer, options }: Asked) {
+  const current = entries.find((entry) => entry.id === answer)
+  return { current, ...draftOf(id, name, hash, current ? { choices: picked(current, options), text: current.text } : {}) }
+}
+
+/** The questions still to be sent: the ones decided, and how many are not. */
+function decided(current: Doc) {
+  const waiting = current.blocks
+    .flatMap((block) => ('question' in block && (!block.question.answer || reopened.has(block.question.name)) ? [block.question] : []))
+    .map((question) => ({ question, ...questionDraft(current, question) }))
+  const ready = waiting.filter(({ question, current: saved, draft, changed }) =>
+    !changed && (draft.choices.length > 0 || draft.text.trim() !== '') &&
+    // Opened again but left as it was: nothing to send.
+    (!saved || draft.text !== saved.text || [...draft.choices].sort().join() !== picked(saved, question.options).sort().join()))
+  return { waiting, ready, undecided: waiting.filter((one) => !one.current && !ready.includes(one)).length }
+}
+
+/** With several questions open, one button that sends every answer made so far together. */
+function renderAll(current: Doc): void {
+  const { waiting, ready, undecided } = decided(current)
+  part(shown!.all, [waiting.length > 1, ready.length, undecided], () => {
+    if (waiting.length < 2) {
+      return []
+    }
+    const send = h('button', { className: 'primary', type: 'button', disabled: ready.length === 0, onclick: () => {
+      send.disabled = true
+      const now = decided(doc!).ready // The document may have changed since this was drawn.
+      const answers = now.map(({ question: { name, hash }, draft: { choices, text } }) => ({ question: name, hash, choices, text }))
+      void submit(request('answer.all', { workspaceId: board!.place.id, id: current.id, answers }), () => {
+        for (const { question, drop } of now) {
+          drop()
+          reopened.delete(question.name)
+        }
+      }).then(() => (send.disabled = false))
+    } }, ready.length ? t(`Send ${count(ready.length, 'answer')}`, `답 ${ready.length}개 보내기`) : t('Send answers together', '한번에 보내기'))
+    return [h('div', { className: 'all', role: 'group', aria: { label: t('Send answers together', '한번에 보내기') } },
+      h('span', { className: 'muted' }, undecided ? t(`${count(undecided, 'question')} not decided yet`, `아직 정하지 않은 질문 ${undecided}개`) : t('Every question is decided', '모든 질문을 정했습니다')),
+      send)]
+  })
+}
+
+function questionBox(asking: Doc, question: Asked, answer: SavedEntry | null, text: (source: string) => HTMLElement): HTMLElement {
+  const { id, entries } = asking
   const { name, form, hash, options, errors, before, after } = question
   const box = (...children: Child[]) =>
     h('section', { className: answer ? 'question answered' : 'question', aria: { label: t(`Question: ${name}`, `질문: ${name}`) } },
@@ -680,10 +773,9 @@ function questionBox({ id, entries }: Doc, question: Asked, answer: SavedEntry |
       before.trim() !== '' && text(before),
       ...children)
   const rest = after.trim() !== '' && text(after)
-  const picked = (entry: SavedEntry) => options.filter(({ key }) => (entry.meta.choice ?? '').split(', ').includes(key)).map(({ key }) => key)
 
   if (answer) {
-    const keys = picked(answer)
+    const keys = picked(answer, options)
     return box(
       options.length > 0 && h('div', { className: 'options' }, ...options.map(({ key, text: words, recommended }) =>
         h('div', { className: keys.includes(key) ? 'option picked' : 'option passed' },
@@ -695,19 +787,19 @@ function questionBox({ id, entries }: Doc, question: Asked, answer: SavedEntry |
         h('button', { type: 'button', onclick: () => { reopened.add(name); render() } }, t('Change answer', '답 바꾸기'))))
   }
 
-  const current = entries.find((entry) => entry.id === question.answer)
+  const { current, draft, changed, keep, drop } = questionDraft(asking, question)
   const outdated = current ? undefined : entries.findLast(({ meta }) => meta.question === name)
-  const { draft, changed, keep, drop } = draftOf(id, name, hash, current ? { choices: picked(current), text: current.text } : {})
   const update = () => {
     send.disabled = draft.choices.length === 0 && !draft.text.trim()
   }
   const change = () => {
     keep()
     update()
+    if (doc?.id === id) renderAll(doc)
   }
   const send = h('button', { className: 'primary', type: 'button', onclick: () => {
     send.disabled = true
-    void submit({ id, kind: 'decision', choices: draft.choices, text: draft.text, hash, question: name }, () => {
+    void submit(request('answer.add', { workspaceId: board!.place.id, id, kind: 'decision', choices: draft.choices, text: draft.text, hash, question: name }), () => {
       drop()
       reopened.delete(name)
     }).then(update)
@@ -742,7 +834,7 @@ function answerForm({ id, body, hash, errors, blocks }: Doc): Child[] {
   const send = (kind: 'decision' | 'comment') => {
     const sent = draft.text
     decide.disabled = comment.disabled = true
-    void submit({ id, kind, choices: kind === 'decision' ? draft.choices : [], text: sent, hash }, () => {
+    void submit(request('answer.add', { workspaceId: board!.place.id, id, kind, choices: kind === 'decision' ? draft.choices : [], text: sent, hash }), () => {
       // What was typed meanwhile stays.
       if (draft.text === sent) clear()
       if (kind === 'decision') draft.choices = []

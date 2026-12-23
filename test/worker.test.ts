@@ -366,3 +366,44 @@ test('in an English Orca everything the plugin writes is English, and answers in
   const wrong = worker.request('answer.add', { workspaceId: 'w1', id, kind: 'comment', text: '', hash: '', lang: 'en' })
   await assert.rejects(wrong, /Please write something/)
 })
+
+test('several answers at once: saved together, one message, and all or none', async () => {
+  fakeOrca('{"ok":true,"result":{}}', 0)
+  const worker = await setup()
+  const file = join(root, 'tasks/T1/C1-2.user.md')
+  const [where, what, words] = asked(await doc(worker, 'C1-2')).map(({ name, hash }) => ({ question: name, hash, text: '' }))
+  const all = (answers: object[]) => worker.request('answer.all' as any, { workspaceId: 'w1', id: 'C1-2', answers })
+  const refuse = (answers: object[], code: string) => assert.rejects(all(answers), (error: any) => error.code === code)
+  const good = { ...where, choices: ['A'], text: '한 줄로' }
+  await refuse([], 'invalid_params')
+  await refuse([good, good], 'invalid_params')
+  await refuse([good, { ...what, choices: [] }], 'invalid_params')
+  await refuse([good, { hash: 'x', choices: ['A'], text: '' }], 'invalid_params')
+  await refuse([good, { ...what, choices: ['A'], hash: 'old' }], 'conflict')
+  assert.ok(!fs.existsSync(file))
+  assert.equal((await load(worker)).tasks.find(({ id }) => id === 'C1-2')!.undelivered, null)
+
+  await all([good, { ...what, choices: ['A', 'B'] }])
+  const now = await settled(worker, 'C1-2')
+  assert.deepEqual(now.entries.map(({ meta, text, delivery }) => [meta.choice, text, delivery!.state]), [['A', '한 줄로', 'sent'], ['A, B', '', 'sent']])
+  assert.equal(now.open, 1)
+  assert.equal(worker.host.callsOf('terminal.create').length, 1)
+  const body = fs.readFileSync(join(root, 'bin/body'), 'utf8')
+  for (const line of ['C1-2의 질문 2개에 답했습니다', ...now.entries.map(({ id }) => `항목: ${id}`), '질문: 알림 위치', '한 줄로', '질문: 알림에 넣을 것', '선택: A, B', '아직 답하지 않은 질문: 실패했을 때의 문구']) assert.ok(body.includes(line), line)
+
+  // One that changes an earlier answer says so, next to that answer only.
+  await all([{ ...where, choices: ['B'] }, { ...words, choices: [], text: '저장 실패' }])
+  await settled(worker, 'C1-2')
+  const second = fs.readFileSync(join(root, 'bin/body'), 'utf8')
+  assert.equal(second.split(`이전 답(항목 ${now.entries[0]!.id})`).length, 2)
+  assert.ok(second.includes('이 문서의 질문에 모두 답했습니다.'))
+})
+
+test('killed right after several answers are saved: every one is unknown', async () => {
+  const file = join(root, 'tasks/T1/C1-2.user.md')
+  const { worker, disk } = await dying(() => fs.existsSync(file))
+  const answers = asked(await doc(worker, 'C1-2')).slice(0, 2).map(({ name, hash }) => ({ question: name, hash, choices: ['A'], text: '' }))
+  void worker.request('answer.all' as any, { workspaceId: 'w1', id: 'C1-2', answers }).catch(() => {})
+  for (let i = 0; i < 100 && !fs.existsSync(file); i++) await new Promise((resolve) => setTimeout(resolve, 10))
+  assert.deepEqual((await doc(await setup({ storage: disk }), 'C1-2')).entries.map(({ delivery }) => delivery?.state), ['unknown', 'unknown'])
+})

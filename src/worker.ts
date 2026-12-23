@@ -2,10 +2,11 @@ import { join } from 'node:path'
 import type { JsonValue, OrcaWorkerApi } from 'orca/worker'
 import { readAsset } from './assets'
 import { deliver, type Delivery } from './delivery'
-import { setLang, t } from './lang'
+import { count, setLang, t } from './lang'
 import type { Board, SavedEntry, Summary } from './protocol'
 import {
   StoreError,
+  addEntries,
   addEntry,
   changeField,
   hasEntry,
@@ -91,9 +92,11 @@ export default async function activate(orca: OrcaWorkerApi) {
 
   const keyOf = (root: string, id: string, entryId: string) => `${root}\n${id}\n${entryId}`
 
-  async function setDelivery(key: string, delivery: Delivery): Promise<void> {
-    delete deliveries[key]
-    deliveries[key] = delivery
+  async function setDelivery(keys: string[], delivery: Delivery): Promise<void> {
+    for (const key of keys) {
+      delete deliveries[key]
+      deliveries[key] = delivery
+    }
     const sent = Object.keys(deliveries).filter((key) => deliveries[key]!.state === 'sent')
     for (const old of sent.slice(0, -KEEP_DELIVERIES)) {
       delete deliveries[old]
@@ -102,11 +105,11 @@ export default async function activate(orca: OrcaWorkerApi) {
   }
 
   /** Recorded before the answer is saved, so that no saved answer is ever without a record. */
-  async function begin(key: string): Promise<void> {
+  async function begin(keys: string[]): Promise<void> {
     try {
-      await setDelivery(key, { state: 'sending', at: Date.now() })
+      await setDelivery(keys, { state: 'sending', at: Date.now() })
     } catch (error) {
-      cutOff(key, (error as Error).message)
+      keys.forEach((key) => cutOff(key, (error as Error).message))
       throw error
     }
   }
@@ -244,8 +247,8 @@ export default async function activate(orca: OrcaWorkerApi) {
   }
 
   /** Runs after `begin` and with the answer on disk. Nothing here can undo or lose it. */
-  function send(workspace: Workspace, id: string, entry: Entry): void {
-    const key = keyOf(workspace.path, id, entry.id)
+  function send(workspace: Workspace, id: string, entries: Entry[]): void {
+    const keys = entries.map((entry) => keyOf(workspace.path, id, entry.id))
     queue = queue.then(async () => {
       let outcome: Omit<Delivery, 'at'>
       try {
@@ -256,12 +259,12 @@ export default async function activate(orca: OrcaWorkerApi) {
               workspaceId: workspace.id,
               run,
               id,
-              body: messageBody(workspace.path, id, entry)
+              body: messageBody(workspace.path, id, entries)
             })
       } catch (error) {
         outcome = { state: 'failed', error: (error as Error).message }
       }
-      await setDelivery(key, { ...outcome, at: Date.now() })
+      await setDelivery(keys, { ...outcome, at: Date.now() })
     })
     queue = queue.catch((error) => orca.log(`delivery state not saved: ${String(error)}`))
   }
@@ -355,39 +358,56 @@ export default async function activate(orca: OrcaWorkerApi) {
     return { ok: true }
   })
 
-  handle('answer.add', async ({ workspaceId, id, kind, choices = [], text, hash, question }) => {
-    if (typeof text !== 'string' || text.length > MAX_ANSWER) {
-      throw new StoreError('invalid_params', t(`An answer can have up to ${MAX_ANSWER} characters.`, `답은 ${MAX_ANSWER}자까지 쓸 수 있습니다.`))
-    }
-    if (kind !== 'comment' && kind !== 'decision') {
-      throw new StoreError('invalid_params', t('Unknown kind of entry.', '알 수 없는 종류입니다.'))
-    }
-    if (!Array.isArray(choices) || (kind === 'comment' && (choices.length || question !== undefined))) {
-      throw new StoreError('invalid_params', t('A comment cannot have choices.', '의견에는 선택지를 붙일 수 없습니다.'))
-    }
-    if (choices.length === 0 && !text.trim()) {
-      throw new StoreError('invalid_params', t('Please write something.', '내용을 적어 주세요.'))
+  /** Saves the answers of one press together, or none of them, and sends them as one message. */
+  async function answer(workspaceId: unknown, id: string, kind: 'decision' | 'comment', answers: any[]): Promise<string[]> {
+    for (const { text, choices } of answers) {
+      if (typeof text !== 'string' || text.length > MAX_ANSWER) {
+        throw new StoreError('invalid_params', t(`An answer can have up to ${MAX_ANSWER} characters.`, `답은 ${MAX_ANSWER}자까지 쓸 수 있습니다.`))
+      }
+      if (!Array.isArray(choices) || (choices.length === 0 && !text.trim())) {
+        throw new StoreError('invalid_params', t('Please write something.', '내용을 적어 주세요.'))
+      }
     }
     const { workspace } = await locate(String(workspaceId))
     const describe = () => {
       const task = loadTask(workspace.path, id)
-      return {
-        ...(kind === 'decision' ? decision(task, { choices, hash, question }) : {}),
+      return answers.map((given) => ({
+        ...(kind === 'decision' ? decision(task, given) : {}),
         document: task.hash
-      }
+      }))
     }
     describe()
-    const entryId = newEntryId()
-    const key = keyOf(workspace.path, id, entryId)
-    await begin(key)
+    const ids = answers.map(newEntryId)
+    const keys = ids.map((entryId) => keyOf(workspace.path, id, entryId))
+    await begin(keys)
     try {
-      // Described again: the question may have changed while the record was being written.
-      send(workspace, id, addEntry(workspace.path, id, { id: entryId, kind, meta: describe(), text }))
+      // Described again: a question may have changed while the record was being written.
+      const entries = describe().map((meta, index) => ({ id: ids[index]!, kind, meta, text: answers[index].text }))
+      send(workspace, id, addEntries(workspace.path, id, entries))
     } catch (error) {
-      cutOff(key, (error as Error).message)
+      keys.forEach((key) => cutOff(key, (error as Error).message))
       throw error
     }
+    return ids
+  }
+
+  handle('answer.add', async ({ workspaceId, id, kind, choices = [], text, hash, question }) => {
+    if (kind !== 'comment' && kind !== 'decision') {
+      throw new StoreError('invalid_params', t('Unknown kind of entry.', '알 수 없는 종류입니다.'))
+    }
+    if (kind === 'comment' && (choices.length || question !== undefined)) {
+      throw new StoreError('invalid_params', t('A comment cannot have choices.', '의견에는 선택지를 붙일 수 없습니다.'))
+    }
+    const [entryId] = await answer(workspaceId, id, kind, [{ choices, text, hash, question }])
     return { entryId }
+  })
+
+  handle('answer.all', async ({ workspaceId, id, answers }) => {
+    const names = Array.isArray(answers) ? answers.map((given) => given?.question) : []
+    if (!names.length || new Set(names).size < names.length || names.some((name) => typeof name !== 'string')) {
+      throw new StoreError('invalid_params', t('Give one answer to each question.', '질문마다 답을 하나씩 보내 주세요.'))
+    }
+    return { entryIds: await answer(workspaceId, id, 'decision', answers) }
   })
 
   handle('answer.retry', async ({ workspaceId, id, entryId }) => {
@@ -397,8 +417,8 @@ export default async function activate(orca: OrcaWorkerApi) {
       throw new StoreError('invalid_params', t('The saved answer was not found.', '저장된 답을 찾지 못했습니다.'))
     }
     if (deliveries[keyOf(workspace.path, id, entryId)]?.state !== 'sending') {
-      await begin(keyOf(workspace.path, id, entryId))
-      send(workspace, id, entry)
+      await begin([keyOf(workspace.path, id, entryId)])
+      send(workspace, id, [entry])
     }
     return { ok: true }
   })
@@ -437,32 +457,41 @@ function decision(
   }
 }
 
-function messageBody(root: string, id: string, entry: Entry): string {
+function messageBody(root: string, id: string, entries: Entry[]): string {
   if (!ID.test(id)) {
     throw new StoreError('invalid_params', t('The task ID is malformed.', '작업 ID 형식이 틀립니다.'))
   }
-  const { meta } = entry
-  const did = meta.question
-    ? t(`answered a question in ${id}`, `${id}의 질문에 답했습니다`)
-    : entry.kind === 'decision'
-      ? t(`left a decision on ${id}`, `${id}에 결정을 남겼습니다`)
-      : t(`left a comment on ${id}`, `${id}에 의견을 남겼습니다`)
+  const [first] = entries
+  const several = entries.length > 1
+  const did = several
+    ? t(`answered ${count(entries.length, 'question')} in ${id}`, `${id}의 질문 ${entries.length}개에 답했습니다`)
+    : first!.meta.question
+      ? t(`answered a question in ${id}`, `${id}의 질문에 답했습니다`)
+      : first!.kind === 'decision'
+        ? t(`left a decision on ${id}`, `${id}에 결정을 남겼습니다`)
+        : t(`left a comment on ${id}`, `${id}에 의견을 남겼습니다`)
   const left = loadTask(root, id).blocks.flatMap((block) =>
     'question' in block && !block.question.answer ? [block.question.name] : []
   )
+  const file = `${t('File', '파일')}: ${join(root, 'tasks', parentOf(id)!, `${id}.user.md`)}`
+  const rest = !first!.meta.question
+    ? []
+    : left.length
+      ? [t('Questions still waiting for an answer: ', '아직 답하지 않은 질문: ') + left.join(', ')]
+      : [t('Every question in this document is answered.', '이 문서의 질문에 모두 답했습니다.')]
   return [
     t(`The user ${did} in Task Docs.`, `사용자가 Task Docs에서 ${did}.`),
-    t(`Entry: ${entry.id} (${entry.at}). Ignore it if you already handled this entry.`, `항목: ${entry.id} (${entry.at}). 이미 처리한 항목이면 무시하세요.`),
-    ...(meta['earlier answer'] ? [t(`It replaces the earlier answer to the same question (entry ${meta['earlier answer']}).`, `같은 질문의 이전 답(항목 ${meta['earlier answer']})을 대신합니다.`)] : []),
-    `${t('File', '파일')}: ${join(root, 'tasks', parentOf(id)!, `${id}.user.md`)}`,
-    ...Object.entries(meta)
-      .filter(([key]) => /^(?:question|form|choice.*)$/.test(key))
-      .map(([key, value]) => `${metaLabel(key)}: ${value}`),
-    ...(!meta.question
-      ? []
-      : left.length
-        ? [t('Questions still waiting for an answer: ', '아직 답하지 않은 질문: ') + left.join(', ')]
-        : [t('Every question in this document is answered.', '이 문서의 질문에 모두 답했습니다.')]),
-    ...(entry.text ? ['', entry.text] : [])
+    ...(several ? [file, ...rest] : []),
+    ...entries.flatMap(({ id: entryId, at, meta, text }) => [
+      ...(several ? [''] : []),
+      t(`Entry: ${entryId} (${at}). Ignore it if you already handled this entry.`, `항목: ${entryId} (${at}). 이미 처리한 항목이면 무시하세요.`),
+      ...(meta['earlier answer'] ? [t(`It replaces the earlier answer to the same question (entry ${meta['earlier answer']}).`, `같은 질문의 이전 답(항목 ${meta['earlier answer']})을 대신합니다.`)] : []),
+      ...(several ? [] : [file]),
+      ...Object.entries(meta)
+        .filter(([key]) => /^(?:question|form|choice.*)$/.test(key))
+        .map(([key, value]) => `${metaLabel(key)}: ${value}`),
+      ...(several ? [] : rest),
+      ...(text ? ['', text] : [])
+    ])
   ].join('\n')
 }

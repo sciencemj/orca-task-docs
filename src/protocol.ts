@@ -77,6 +77,14 @@ declare module 'orca' {
       }
       output: { entryId: string }
     }
+    /** Answers to several questions of one document: saved together and sent as one message. */
+    'answer.all': {
+      input: Where & {
+        id: string
+        answers: { question: string; hash: string; choices: string[]; text: string }[]
+      }
+      output: { entryIds: string[] }
+    }
     'answer.retry': { input: Where & { id: string; entryId: string }; output: { ok: true } }
   }
 }

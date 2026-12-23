@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "task-docs",
   "name": "Task Docs",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "A kanban board for the Markdown tasks your agents write. Answer their questions in the document, and the orchestrator gets your decision.",
   "license": "MIT",
   "repository": "https://github.com/sciencemj/orca-task-docs",
@@ -18,8 +18,8 @@
     },
     {
       "path": "images/questions.png",
-      "alt": "One question with two options chosen, and one with a written answer in preview",
-      "caption": "Choose several, or write your own"
+      "alt": "One question with two options chosen, one with a written answer in preview, and a bar that sends all three answers",
+      "caption": "Decide every question, then send it all at once"
     },
     {
       "path": "images/history.png",

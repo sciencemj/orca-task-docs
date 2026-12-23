@@ -355,18 +355,20 @@ export function hasEntry(root: string, id: string, entryId: string): boolean {
   return parseEntries(text).some((entry) => entry.id === entryId)
 }
 
+type NewEntry = Pick<Entry, 'kind' | 'meta' | 'text'> & { id?: string }
+
+export const addEntry = (root: string, id: string, entry: NewEntry): Entry =>
+  addEntries(root, id, [entry])[0]!
+
 /** Appends to the file only this plugin writes, and returns once it is on disk. */
-export function addEntry(
-  root: string,
-  id: string,
-  entry: Pick<Entry, 'kind' | 'meta' | 'text'> & { id?: string }
-): Entry {
+export function addEntries(root: string, id: string, entries: NewEntry[]): Entry[] {
   const path = join(folderOf(root, id), `${id}.user.md`)
-  const full: Entry = { id: newEntryId(), ...entry, at: localTime(new Date()) }
+  const at = localTime(new Date())
+  const full = entries.map((entry): Entry => ({ id: newEntryId(), ...entry, at }))
   const { O_WRONLY, O_APPEND, O_CREAT } = fs.constants
   const fd = openRegular(path, O_WRONLY | O_APPEND | O_CREAT)
   try {
-    const text = Buffer.from(formatEntry(full))
+    const text = Buffer.from(full.map(formatEntry).join(''))
     if (fs.fstatSync(fd).size + text.length > MAX_BYTES) {
       throw new StoreError('too_large', t(`${id}.user.md would be larger than 256 KiB.`, `${id}.user.md가 256 KiB를 넘습니다.`))
     }

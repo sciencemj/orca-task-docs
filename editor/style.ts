@@ -92,6 +92,8 @@ button.link{border:0;padding:0;background:none;text-decoration:underline;text-un
 .modes{display:flex;gap:4px;align-items:center;margin-bottom:6px;font-size:13px}.modes button{border-color:transparent}.modes button[aria-pressed=true]{background:var(--orca-accent)}.modes .muted{margin-left:8px}
 .preview{min-height:84px;padding:8px 11px;border:1px solid var(--orca-border);border-radius:6px}
 .panel textarea,.question textarea{width:100%;min-height:84px;resize:vertical;padding:8px 10px}
+.dock{position:sticky;bottom:12px;z-index:2}
+.all{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;justify-content:space-between;padding:10px 16px;border:1px solid var(--orca-ring);border-radius:10px;background:var(--orca-popover);color:var(--orca-popover-foreground);box-shadow:0 4px 16px #0004}
 .actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px}
 .entry{border-top:1px solid var(--orca-border);padding:12px 0}.entry:first-of-type{border-top:0}
 .entry>.md{margin:8px 0}

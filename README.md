@@ -14,6 +14,8 @@ Status: first version. Built on Orca 1.4.319, needs 1.4.259 or later. The design
 - **Documents:** edit the title, status, agent and tags. Task IDs and document links in the text are clickable.
 - **Markdown:** documents, questions, options and your own comments are all rendered. Images and HTML pages (charts, for example) from the project show up inside the document.
 - **Questions and answers:** answer what an agent asks by choosing one option, choosing several, or writing. You can always add a note or write your own answer instead, and you can comment on any document. "Saved" and "Delivered" are shown separately. If delivery fails or cannot be confirmed, you can send the answer again.
+- **Several questions, one message:** decide them in any order, then send every answer together with the bar at the bottom. The orchestrator gets a single message.
+- **Back and forward:** the side buttons of your mouse, or `⌘[` and `⌘]` (`Alt+←` and `Alt+→` on Windows and Linux), move through the documents you opened, as in a browser. If Logi Options+ on a Mac handles the buttons, set them to these keys for Orca: its own "Back" and "Forward" are swipes, which do not reach a plugin.
 - **Live:** when an agent changes a file, the board follows within a second or two.
 - **Old tasks:** a main task that is completely done and has not changed for 30 days is not loaded. The board says how many there are and has a **Load** button. No file is moved or changed.
 
@@ -25,9 +27,9 @@ The board is in Korean when Orca is, and in English otherwise.
 
 ![A question with option A chosen and a note being written below the options](images/answer.png)
 
-**Choose several, or write your own.** The agent decides the form of each question. Answers take Markdown, with a preview.
+**Choose several, or write your own, then send it all at once.** The agent decides the form of each question. Answers take Markdown, with a preview.
 
-![One question with two options chosen, and one with a written answer in preview](images/questions.png)
+![One question with two options chosen, one with a written answer in preview, and a bar that sends all three answers](images/questions.png)
 
 **See what arrived.** Every answer stays in the history, with "Saved" and "Delivered" shown separately.
 
@@ -134,7 +136,7 @@ The text is now "Could not save." What would you change?
 - Editing a question or its options makes it wait for an answer again. Leave answered questions alone, and write a new question to ask something else. Other parts of the document can change freely.
 - If the form is wrong, the document still shows and the question says why. The user can still write an answer.
 
-Answers are saved in `<ID>.user.md` as below, and the orchestrator gets the same content as a message, along with the questions that are still open.
+Answers are saved in `<ID>.user.md` as below, and the orchestrator gets the same content as a message, along with the questions that are still open. Answers sent together arrive in one message, each with its own entry number.
 
 ```markdown
 ## 2026-12-23T18:08:07+09:00 · decision · 3c350ba8

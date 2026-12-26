@@ -175,7 +175,7 @@ export function columnMenu(anchor: HTMLElement, status: string, board: Board): v
     explain()
     const yes = h('button', { type: 'button', className: 'danger', onclick: () => {
       yes.disabled = true
-      void board.remove(status, to.value).then(closeColumnMenu)
+      void board.remove(status, to.value).then(() => closeColumnMenu())
     } }, t('Remove', '지우기'))
     const rows: Child[] = [
       h('b', {}, t(`Remove "${columnName(column)}"?`, `"${columnName(column)}" 열을 지울까요?`)),

@@ -11,13 +11,14 @@ Status: first version. Built on Orca 1.4.319, needs 1.4.259 or later. The design
 ## What it does
 
 - **Board:** cards by status or by main task (T), filtered by tag, agent or main task. Drag a card to another column to change `status` in its file.
+- **Your own columns:** add, rename, recolor, reorder and remove them [on the board](#columns).
 - **Documents:** edit the title, status, agent and tags. Task IDs and document links in the text are clickable.
 - **Markdown:** documents, questions, options and your own comments are all rendered. Images and HTML pages (charts, for example) from the project show up inside the document.
 - **Questions and answers:** answer what an agent asks by choosing one option, choosing several, or writing. You can always add a note or write your own answer instead, and you can comment on any document. "Saved" and "Delivered" are shown separately. If delivery fails or cannot be confirmed, you can send the answer again.
 - **Several questions, one message:** decide them in any order, then send every answer together with the bar at the bottom. The orchestrator gets a single message.
 - **Back and forward:** the side buttons of your mouse, or `⌘[` and `⌘]` (`Alt+←` and `Alt+→` on Windows and Linux), move through the documents you opened, as in a browser. If Logi Options+ on a Mac handles the buttons, set them to these keys for Orca: its own "Back" and "Forward" are swipes, which do not reach a plugin.
 - **Live:** when an agent changes a file, the board follows within a second or two.
-- **Old tasks:** a main task that is completely done and has not changed for 30 days is not loaded. The board says how many there are and has a **Load** button. No file is moved or changed.
+- **Old tasks:** a main task that is completely finished (`done`, or a column you marked as finished) and has not changed for 30 days is not loaded. The board says how many there are and has a **Load** button. No file is moved or changed.
 
 The board is in Korean when Orca is, and in English otherwise.
 
@@ -63,6 +64,44 @@ From any worktree, the board shows `tasks/` in the project's original checkout. 
 
 To look around first, open [examples/board.taskboard](examples/board.taskboard) with the `examples` folder as its own project.
 
+## Columns
+
+The board starts with **To do, In progress, Review, Blocked** and **Done**. While you keep those, nothing extra is written.
+
+- **Add:** **+ Add column** at the end of the board.
+- **Change:** the **⋯** next to a column's title. Rename it, pick a color, move it left or right, or remove it. You can also drag a column by its title.
+- **Finished:** check **Cards here are finished** for the columns that close a task, such as "Cookbook". Old tasks are left out going by these columns. **Done** starts checked.
+- **Remove:** cards are never deleted or hidden. Move them to another column as you remove it, or leave their files alone: they then show under **Needs a look**, from where you can drag them out.
+
+Columns can be changed while the board is grouped by status.
+
+![A board with columns of its own, the last one marked as finished](images/columns.png)
+
+The first change writes `tasks/columns.json`, which is meant to be committed with the tasks:
+
+```json
+{
+  "about": "Columns of the Task Docs board, in order. …",
+  "columns": [
+    { "status": "Ideas" },
+    { "status": "To shop", "color": "#e0a100" },
+    { "status": "doing", "name": "Chilling", "color": "#3b82f6" },
+    { "status": "Cookbook", "color": "#1f9d55", "closed": true }
+  ]
+}
+```
+
+| Key | |
+|---|---|
+| `status` | What task files say. **It never changes**, so renaming a column rewrites no task. |
+| `name` | The label on the board, when it differs from `status`. |
+| `color` | `#rrggbb`. Optional. |
+| `closed` | `true` for a column of finished tasks. |
+
+A new column's `status` is the name you give it, spaces and accents included (`status: Sauté and simmer`). Names have up to 40 characters, without `:` or `"`. There can be 30 columns. If the file cannot be read, the board says why, shows the five built-in columns, leaves no old task out and does not write over the file.
+
+Version 0.2.0 and earlier do not read this file: they show cards with other statuses under **Needs a look**.
+
 ## How agents write task documents
 
 Put the following in your orchestrator's instructions.
@@ -88,7 +127,7 @@ Put the following in your orchestrator's instructions.
    ## Result
    ```
 
-   - `status`: one of `todo`, `doing`, `review`, `blocked`, `done`
+   - `status`: read `tasks/columns.json` in the original checkout and use one of its `status` values, exactly as written (not its `name`). If there is no such file: `todo`, `doing`, `review`, `blocked` or `done`.
    - `run`: the Run that receives answers. `orca orchestration run-current` prints it. Without it, answers are saved but not delivered.
 4. Ask the user by writing a question in the document, as described [below](#asking-the-user). For a decision that belongs to no other task, create a U document. U documents have no `status`.
 5. `<ID>.user.md` holds the user's answers. **Read it, never edit it.** When a `question` has several answers, the last `decision` entry counts.
@@ -209,6 +248,7 @@ There is nothing to install. The Markdown parser, [marked](https://github.com/ma
 |---|---|
 | `src/lang.ts` | Choice of language |
 | `src/tasks.ts` | Reading and writing the file format |
+| `src/columns.ts` | The columns and `tasks/columns.json` |
 | `src/store.ts` | File access, path checks, conflict handling |
 | `src/delivery.ts` | Delivery through Orca |
 | `src/worker.ts` | Requests from the board |

@@ -46,7 +46,7 @@ export function normalize(key: string, raw: string): string {
   return key === 'tags' ? parseTags(raw).join(', ') : unquote(raw)
 }
 
-export function parseTask(text: string, id: string): Task {
+export function parseTask(text: string, id: string, statuses: readonly string[] = STATUSES): Task {
   const match = FRONTMATTER.exec(text)
   if (!match) {
     const error = t('There is no property block between --- lines at the top.', '맨 위에 --- 로 감싼 속성 영역이 없습니다.')
@@ -74,8 +74,8 @@ export function parseTask(text: string, id: string): Task {
   if (!fields.title) {
     errors.push(t('title is missing.', 'title이 없습니다.'))
   }
-  if (!id.startsWith('U') && !(STATUSES as readonly string[]).includes(fields.status ?? '')) {
-    const known = STATUSES.join(', ')
+  if (!id.startsWith('U') && !statuses.includes((fields.status ?? '').normalize('NFC'))) {
+    const known = statuses.join(', ')
     errors.push(t(`status must be one of ${known}.`, `status는 ${known} 중 하나여야 합니다.`))
   }
   return { fields, body: text.slice(match[0].length), errors, unreadable }
@@ -108,11 +108,11 @@ function formatValue(key: EditableKey, value: string): string {
 }
 
 /** The reason a value cannot be written, or null. */
-export function invalidValue(key: EditableKey, value: string): string | null {
+export function invalidValue(key: EditableKey, value: string, statuses: readonly string[] = STATUSES): string | null {
   if (/[\u0000-\u001f\u007f\u2028\u2029]/.test(value) || value.length > 300) {
     return t('Use one line of at most 300 characters.', '한 줄, 300자 이하로 적어 주세요.')
   }
-  if (key === 'status' && !(STATUSES as readonly string[]).includes(value)) {
+  if (key === 'status' && !statuses.includes(value)) {
     return t('There is no such status.', '없는 상태입니다.')
   }
   if (key === 'title' && !value.trim()) {

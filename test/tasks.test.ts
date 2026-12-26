@@ -232,7 +232,7 @@ test('board columns: filters, waiting decisions and groups', () => {
   const tasks = [task('C10-1', { status: 'todo', tags: 'a' }), task('C2-1', { status: 'todo', agent: 'x' }), task('U2-1', {}, 1), task('U2-2'), task('C2-2', { status: '?' }), task('T2', { status: 'todo', title: '둘' })]
   const none = { tag: '', agent: '', parent: '' }
   const ids = (group: 'status' | 'parent', filters = none) => columns(tasks, group, filters).map((column) => [column.key, ...column.tasks.map(({ id }) => id)])
-  assert.deepEqual(ids('status'), [['waiting', 'U2-1'], ['todo', 'T2', 'C2-1', 'C10-1'], ['doing'], ['review'], ['blocked'], ['done', 'U2-2'], ['other', 'C2-2']])
+  assert.deepEqual(ids('status'), [[':waiting', 'U2-1'], ['todo', 'T2', 'C2-1', 'C10-1'], ['doing'], ['review'], ['blocked'], ['done', 'U2-2'], [':other', 'C2-2']])
   assert.deepEqual(ids('parent'), [['T2', 'T2', 'C2-1', 'C2-2', 'U2-1', 'U2-2'], ['T10', 'C10-1']])
   assert.deepEqual(ids('parent', { ...none, tag: 'a' }), [['T10', 'C10-1']])
   assert.deepEqual(ids('parent', { ...none, agent: 'x', parent: 'T2' }), [['T2', 'C2-1']])

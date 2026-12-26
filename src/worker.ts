@@ -1,6 +1,7 @@
 import { join } from 'node:path'
 import type { JsonValue, OrcaWorkerApi } from 'orca/worker'
 import { readAsset } from './assets'
+import { sameText } from './columns'
 import { deliver, type Delivery } from './delivery'
 import { count, setLang, t } from './lang'
 import type { Board, SavedEntry, Summary } from './protocol'
@@ -14,6 +15,10 @@ import {
   listTasks,
   loadTask,
   newEntryId,
+  readColumns,
+  writeColumns,
+  COLUMNS_FILE,
+  type Columns,
   type Folder,
   type Loaded
 } from './store'
@@ -42,6 +47,8 @@ type Root = {
   /** Folders found finished, by a hash of their files' stamps, so a new worker need not read them. */
   finished: Record<string, string>
   round: number
+  /** The closed statuses at the last listing; when they change, every folder is looked at again. */
+  closed?: string
 }
 
 export default async function activate(orca: OrcaWorkerApi) {
@@ -134,16 +141,16 @@ export default async function activate(orca: OrcaWorkerApi) {
     return { ...entry, delivery: deliveries[keyOf(root, id, entry.id)] ?? null }
   }
 
-  function summarize(root: string, id: string, version: string): Omit<Summary, 'undelivered'> {
+  function summarize(root: string, id: string, version: string, columns: Columns): Omit<Summary, 'undelivered'> {
     const cacheKey = `${root}\n${id}`
     const cached = summaries.get(cacheKey)
-    version += t('en', 'ko') // Errors are in one language.
+    version += t('en', 'ko') + columns.version // Errors are in one language and name the statuses.
     if (cached?.version === version) {
       return cached.summary
     }
     let summary: Omit<Summary, 'undelivered'>
     try {
-      const { fields, errors, blocks, open } = loadTask(root, id)
+      const { fields, errors, blocks, open } = loadTask(root, id, columns)
       const { title = '', status = '', agent = '', tags = '' } = fields
       const malformed = blocks.flatMap((block) => ('question' in block ? block.question.errors : []))
       const error = errors[0] ?? malformed[0] ?? ''
@@ -179,15 +186,16 @@ export default async function activate(orca: OrcaWorkerApi) {
   }
 
   /** All of it done and answered, going by what the files say and never by their age. */
-  function isFinished(path: string, { name, files, problems }: Folder, root: Root): boolean {
+  function isFinished(path: string, { name, files, problems }: Folder, root: Root, columns: Columns, closed: string): boolean {
     if (problems.length || !files.some(({ id }) => id === name)) {
       return false
     }
-    const sign = hashOf(JSON.stringify(files))
+    // The built-in "done" keeps the signature it always had, so kept verdicts stay good.
+    const sign = hashOf(JSON.stringify(files) + (closed === '["done"]' ? '' : closed))
     if (root.finished[name] !== sign) {
       const done = files.every(({ id, version }) => {
-        const { error, open, fields } = summarize(path, id, version)
-        return !error && open === 0 && (id.startsWith('U') || fields.status === 'done')
+        const { error, open, fields } = summarize(path, id, version, columns)
+        return !error && open === 0 && (id.startsWith('U') || (JSON.parse(closed) as string[]).includes(sameText(fields.status ?? '')))
       })
       if (!done) {
         return false
@@ -198,8 +206,12 @@ export default async function activate(orca: OrcaWorkerApi) {
   }
 
   /** The listing without old tasks. `exact` looks at every folder, a poll only at some old ones. */
-  async function listLive(path: string, all: boolean, exact: boolean, pending: Set<string>) {
+  async function listLive(path: string, all: boolean, exact: boolean, pending: Set<string>, columns: Columns) {
     const root = await rootOf(path)
+    // With a columns file that cannot be read, nothing is known to be closed, so nothing is left out.
+    const closed = JSON.stringify(columns.error ? [] : columns.columns.filter((column) => column.closed).map(({ status }) => status))
+    exact ||= root.closed !== undefined && root.closed !== closed
+    root.closed = closed
     const round = root.round++ % OLD_ROUNDS
     const listing = listTasks(
       path,
@@ -214,7 +226,7 @@ export default async function activate(orca: OrcaWorkerApi) {
     const old = new Set(listing.skipped)
     const live = listing.folders.filter((folder) => {
       const quiet = folder.newest < Date.now() - OLD_AFTER && !pending.has(folder.name)
-      if (all || !quiet || !isFinished(path, folder, root)) {
+      if (all || !quiet || !isFinished(path, folder, root, columns, closed)) {
         return true
       }
       old.add(folder.name)
@@ -232,7 +244,11 @@ export default async function activate(orca: OrcaWorkerApi) {
     return {
       exists: listing.exists,
       files: live.flatMap(({ files }) => files),
-      problems: [...listing.problems, ...live.flatMap(({ problems }) => problems)],
+      problems: [
+        ...(columns.error ? [{ path: `tasks/${COLUMNS_FILE}`, reason: columns.error }] : []),
+        ...listing.problems,
+        ...live.flatMap(({ problems }) => problems)
+      ],
       old: [...old].sort()
     }
   }
@@ -289,13 +305,14 @@ export default async function activate(orca: OrcaWorkerApi) {
     const root = where.workspace.path
     const waiting = undelivered(root)
     const pending = new Set([...waiting.keys()].map((id) => parentOf(id)!))
-    const { files, ...listing } = await listLive(root, all === true, !rev, pending)
-    const next = hashOf(JSON.stringify([where, files, listing, [...waiting]]))
+    const columns = readColumns(root)
+    const { files, ...listing } = await listLive(root, all === true, !rev, pending, columns)
+    const next = hashOf(JSON.stringify([where, files, listing, [...waiting], columns.version]))
     if (rev === next) {
       return { rev: next, unchanged: true }
     }
     const tasks = files.map(({ id, version }) => ({
-      ...summarize(root, id, version),
+      ...summarize(root, id, version, columns),
       undelivered: waiting.get(id) ?? null
     }))
     latest = { rev: next, tasks }
@@ -306,6 +323,8 @@ export default async function activate(orca: OrcaWorkerApi) {
       place: where.places.find(({ id }) => id === where.workspace.id)!,
       places: where.places,
       project: where.project,
+      columns: columns.columns,
+      columnsVersion: columns.version,
       dir: join(root, 'tasks'),
       tasks: page(tasks, 0),
       total: tasks.length
@@ -326,6 +345,12 @@ export default async function activate(orca: OrcaWorkerApi) {
       await orca.storage.set(`place:${row.projectId}`, row.id)
     }
     return { ok: true }
+  })
+
+  handle('columns.set', async ({ workspaceId, from, columns }) => {
+    const root = (await locate(String(workspaceId))).workspace.path
+    const saved = writeColumns(root, String(from), columns)
+    return { columns: saved.columns, version: saved.version }
   })
 
   handle('doc.get', async ({ workspaceId, id }) => {

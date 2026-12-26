@@ -2,6 +2,7 @@
 import { createHash, randomBytes } from 'node:crypto'
 import * as fs from 'node:fs'
 import { join } from 'node:path'
+import { DEFAULT_COLUMNS, checkColumns, formatColumns, parseColumns, type ColumnDef } from './columns'
 import { t } from './lang'
 import type { Doc } from './protocol'
 import {
@@ -101,6 +102,62 @@ function readOr(path: string, fallback: string): string {
   }
 }
 
+export type Columns = {
+  columns: ColumnDef[]
+  /** Of the file's text; '' when there is no file. */
+  version: string
+  /** Why the file is not used. The built-in columns stand in and nothing is written over it. */
+  error: string
+}
+
+export function readColumns(root: string): Columns {
+  const tasks = join(root, 'tasks')
+  const broken = (error: string) => ({ columns: DEFAULT_COLUMNS, version: 'broken', error })
+  let text: string
+  try {
+    if (!realDirectory(tasks)) {
+      return { columns: DEFAULT_COLUMNS, version: '', error: '' }
+    }
+    text = read(join(tasks, COLUMNS_FILE)).toString('utf8')
+  } catch (error) {
+    return missing(error) ? { columns: DEFAULT_COLUMNS, version: '', error: '' } : broken((error as Error).message)
+  }
+  const parsed = parseColumns(text)
+  return 'error' in parsed ? broken(parsed.error) : { columns: parsed.columns, version: hashOf(text), error: '' }
+}
+
+export const COLUMNS_FILE = 'columns.json'
+
+/** Replaces the file as a whole, unless it is no longer the one the board showed (`from`). */
+export function writeColumns(root: string, from: string, columns: unknown): Columns {
+  const checked = checkColumns(columns)
+  if ('error' in checked) {
+    throw new StoreError('invalid_params', checked.error)
+  }
+  const current = readColumns(root)
+  if (current.error) {
+    throw new StoreError('invalid_params', t(`Fix or delete tasks/${COLUMNS_FILE} first. ${current.error}`, `tasks/${COLUMNS_FILE}을 먼저 고치거나 지워 주세요. ${current.error}`))
+  }
+  if (current.version !== from) {
+    throw new StoreError('conflict', t('The columns were changed elsewhere in the meantime.', '그사이 다른 곳에서 열을 바꿨습니다.'))
+  }
+  const tasks = join(root, 'tasks')
+  if (!realDirectory(tasks)) {
+    if (fs.lstatSync(tasks, { throwIfNoEntry: false })) {
+      throw new StoreError('not_permitted', t('tasks is not a folder, or it is a symbolic link.', 'tasks가 폴더가 아니거나 심볼릭 링크입니다.'))
+    }
+    fs.mkdirSync(tasks)
+  }
+  const text = formatColumns(checked.columns)
+  const temp = join(tasks, `.${COLUMNS_FILE}.task-docs-new`)
+  fs.rmSync(temp, { force: true })
+  fs.writeFileSync(temp, text, { flag: 'wx' })
+  fs.renameSync(temp, join(tasks, COLUMNS_FILE))
+  return { columns: checked.columns, version: hashOf(text), error: '' }
+}
+
+export const statusesOf = ({ columns }: Columns) => columns.map(({ status }) => status)
+
 export type Loaded = Task &
   Pick<Doc, 'id' | 'hash' | 'blocks' | 'open'> & { text: string; entries: Entry[] }
 
@@ -124,7 +181,7 @@ function ask(id: string, body: string, entries: Entry[]): Pick<Doc, 'blocks' | '
   return { blocks: [], open: id.startsWith('U') && !decided ? 1 : 0 }
 }
 
-export function loadTask(root: string, id: string): Loaded {
+export function loadTask(root: string, id: string, columns = readColumns(root)): Loaded {
   const folder = folderOf(root, id)
   let text: string
   try {
@@ -133,7 +190,7 @@ export function loadTask(root: string, id: string): Loaded {
     throw missing(error) ? new StoreError('invalid_params', t(`There is no ${id}.md.`, `${id}.md 파일이 없습니다.`)) : error
   }
   const entries = parseEntries(readOr(join(folder, `${id}.user.md`), ''))
-  const task = parseTask(text, id)
+  const task = parseTask(text, id, statusesOf(columns))
   // Only what a person answers to: a tag or agent edit must not void a decision being written.
   const hash = hashOf(`${task.fields.title ?? ''}\n${task.body}`)
   return { id, text, hash, entries, ...ask(id, task.body, entries), ...task }
@@ -265,7 +322,8 @@ export function changeField(
   to: string,
   between: (step: 'read' | 'moved' | 'linked') => void = () => {}
 ): void {
-  const reason = invalidValue(key, to)
+  const statuses = statusesOf(readColumns(root))
+  const reason = invalidValue(key, to, statuses)
   if (reason) {
     throw new StoreError('invalid_params', reason)
   }
@@ -281,7 +339,7 @@ export function changeField(
     if (!Buffer.from(source, 'utf8').equals(text)) {
       throw new StoreError('invalid_params', t('Not changed: the file is not UTF-8.', 'UTF-8 파일이 아니라서 고치지 않았습니다.'))
     }
-    const task = parseTask(source, id)
+    const task = parseTask(source, id, statuses)
     // A missing or wrong value is what these edits repair; a frontmatter we cannot read is not.
     if (task.unreadable) {
       throw new StoreError('invalid_params', t('Fix the format errors in the document first.', '문서 형식 오류를 먼저 고쳐 주세요.'))

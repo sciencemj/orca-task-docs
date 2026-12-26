@@ -1,5 +1,6 @@
 // What the board and its worker say to each other.
 import type { Asset } from './assets'
+import type { ColumnDef } from './columns'
 import type { Delivery } from './delivery'
 import type { EditableKey, Entry, EntryKind, Question } from './tasks'
 
@@ -33,6 +34,10 @@ export type Board =
       tasks: Summary[]
       total: number
       problems: Problem[]
+      /** The built-in ones unless tasks/columns.json says otherwise. */
+      columns: ColumnDef[]
+      /** Names the file the columns came from; give it back to `columns.set`. */
+      columnsVersion: string
       /** T ids of finished tasks that have been quiet for a month and were not loaded. */
       old: string[]
     }
@@ -58,6 +63,11 @@ declare module 'orca' {
     'board.load': { input: Lang & { workspaceId?: string; rev?: string; all?: boolean }; output: Board }
     'board.more': { input: Lang & { rev: string; from: number }; output: { tasks: Summary[] } }
     'place.set': { input: Where; output: { ok: true } }
+    /** Writes tasks/columns.json as a whole. Task documents are not touched. */
+    'columns.set': {
+      input: Where & { from: string; columns: ColumnDef[] }
+      output: { columns: ColumnDef[]; version: string }
+    }
     'doc.get': { input: Where & { id: string }; output: Doc }
     /** A piece of a file named in document `id`; ask again from `offset` until `size` is read. */
     'asset.get': { input: Where & { id: string; path: string; offset: number }; output: Asset }

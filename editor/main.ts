@@ -2,29 +2,17 @@ import '../src/protocol'
 import { count, setLang, t } from '../src/lang'
 import { parseMarkdown, type Node as Md } from '../src/markdown'
 import type { Asked, Board, Doc, SavedEntry, Summary } from '../src/protocol'
-import { STATUSES, parentOf, parseOptions, parseTags, type EditableKey, type Option } from '../src/tasks'
+import { columnName, sameText, type ColumnDef } from '../src/columns'
+import { parentOf, parseOptions, parseTags, type EditableKey, type Option } from '../src/tasks'
+import { addColumnMenu, closeColumnMenu, columnMenu, moved, type Board as ColumnBoard } from './column-menu'
+import { h, type Child } from './dom'
 import { css } from './style'
 import { drawImage, drawVisual } from './media'
-import { byId, columns, statusLabel, statusOf, type Column, type Filters } from './view'
+import { WAITING, byId, columns, statusLabel, statusOf, type Column, type Filters } from './view'
 
 type Loaded = Extract<Board, { unchanged: false }>
-type Child = globalThis.Node | string | null | false | undefined
 
 const POLL_MS = 1500
-
-function h<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  props: Partial<HTMLElementTagNameMap[K]> & { data?: Record<string, string>; aria?: Record<string, string>; css?: Record<string, string> } = {},
-  ...children: Child[]
-): HTMLElementTagNameMap[K] {
-  const { data, aria, css: vars, ...rest } = props as any
-  const node = Object.assign(document.createElement(tag), rest)
-  for (const [key, value] of Object.entries(data ?? {})) node.dataset[key] = value as string
-  for (const [key, value] of Object.entries(aria ?? {})) node.setAttribute(`aria-${key}`, value as string)
-  for (const [key, value] of Object.entries(vars ?? {})) node.style.setProperty(key, value as string)
-  node.append(...children.filter((child): child is globalThis.Node | string => !!child))
-  return node
-}
 
 const saved = <T>(key: string, fallback: T): T => {
   try {
@@ -179,6 +167,7 @@ window.addEventListener('keydown', (event) => {
 
 async function show(id: string | null): Promise<void> {
   const from = docId
+  closeColumnMenu()
   docId = id
   doc = null
   shown = null
@@ -291,7 +280,7 @@ function card(task: Summary): HTMLElement {
     { className: 'card', type: 'button', data: { id: task.id } },
     h('span', { className: 'top' }, h('span', {}, task.id), h('span', {}, task.fields.agent ?? '')),
     h('div', { className: 'title' }, task.fields.title || t('(no title)', '(제목 없음)')),
-    group === 'parent' && h('div', { className: 'muted' }, statusLabel(statusOf(task))),
+    group === 'parent' && h('div', { className: 'muted' }, statusLabel(statusOf(task, board!.columns), board!.columns)),
     tags.length > 0 && tagList(tags),
     task.open > 0 && !task.id.startsWith('U') && h('div', { className: 'asks' }, t(`${count(task.open, 'question')} for you`, `답할 질문 ${task.open}개`)),
     warn !== '' && h('div', { className: 'warn' }, `⚠ ${warn}`)
@@ -317,14 +306,150 @@ function problemBox(): Child {
 const CARDS = 50
 const wanted: Record<string, number> = {}
 
+// Columns. One change at a time, each made from the list the last one left.
+/** tasks/columns.json is there but cannot be used; the board does not write over it. */
+const brokenColumns = () => board!.columnsVersion === 'broken'
+let saving: Promise<unknown> = Promise.resolve()
+
+function saveColumns(edit: (columns: ColumnDef[]) => ColumnDef[]): Promise<boolean> {
+  const next = saving.then(async () => {
+    await inFlight // A load that started earlier would put the old list back.
+    const list = edit(board!.columns)
+    if (JSON.stringify(list) === JSON.stringify(board!.columns)) {
+      return true
+    }
+    let done = false
+    try {
+      const saved = await request('columns.set', { workspaceId: board!.place.id, from: board!.columnsVersion, columns: list })
+      board = { ...board!, columns: saved.columns, columnsVersion: saved.version }
+      done = true
+    } catch (error) {
+      toast(t(`The columns were not changed. ${reason(error)}`, `열을 바꾸지 못했습니다. ${reason(error)}`))
+    }
+    board!.rev = ''
+    render()
+    await refresh()
+    return done
+  })
+  saving = next.catch(() => {})
+  return next
+}
+
+const inColumn = (status: string) =>
+  board!.tasks.filter((task) => !task.id.startsWith('U') && sameText(task.fields.status ?? '') === status)
+
+const columnBoard: ColumnBoard = {
+  columns: () => board!.columns,
+  save: saveColumns,
+  cards: (status) => inColumn(status).length,
+  async remove(status, to) {
+    if (!(await saveColumns((list) => list.filter((column) => column.status !== status))) || !to) {
+      return
+    }
+    // Looked up after the removal: old tasks that only this column closed are loaded again by now.
+    const failed: string[] = []
+    for (const task of inColumn(status)) {
+      try {
+        await request('field.set', { workspaceId: board!.place.id, id: task.id, key: 'status', from: task.fields.status!, to })
+      } catch {
+        failed.push(task.id)
+      }
+    }
+    if (failed.length) {
+      toast(t(`Not moved, still under "Needs a look": ${failed.join(', ')}`, `옮기지 못해 "확인 필요"에 남았습니다: ${failed.join(', ')}`))
+    }
+    board!.rev = ''
+    await refresh()
+  }
+}
+
+/** Dragging a column by its title puts it where it is dropped. */
+function startColumnDrag(down: PointerEvent, node: HTMLElement, status: string): void {
+  if (down.button !== 0 || (down.target as Element).closest('button')) {
+    return
+  }
+  down.preventDefault()
+  let lifted: HTMLElement | null = null
+  let target: HTMLElement | null = null
+  const box = node.getBoundingClientRect()
+  const stop = new AbortController()
+  const options = { signal: stop.signal }
+  const over = (next: HTMLElement | null) => {
+    target?.classList.remove('over')
+    target = next
+    target?.classList.add('over')
+  }
+  const end = (drop: boolean) => {
+    stop.abort()
+    lifted?.remove()
+    node.classList.remove('ghost')
+    const to = drop ? target?.dataset.drop : ''
+    over(null)
+    if (!lifted) {
+      return
+    }
+    dragging = false
+    if (to && to !== status) {
+      void saveColumns((list) => moved(list, status, list.findIndex((column) => column.status === to)))
+    } else {
+      render()
+    }
+  }
+  window.addEventListener('pointermove', (event) => {
+    if (!lifted && Math.hypot(event.clientX - down.clientX, event.clientY - down.clientY) < 6) {
+      return
+    }
+    if (!lifted) {
+      dragging = true
+      closeColumnMenu()
+      lifted = node.cloneNode(true) as HTMLElement
+      lifted.classList.add('lifted')
+      Object.assign(lifted.style, { width: `${box.width}px`, height: `${Math.min(box.height, 260)}px` })
+      document.body.append(lifted)
+      node.classList.add('ghost')
+    }
+    lifted.style.left = `${box.left + event.clientX - down.clientX}px`
+    lifted.style.top = `${box.top + event.clientY - down.clientY}px`
+    const column = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>('.board > .column')
+    over(column?.dataset.drop ? column : null)
+    const edge = view.getBoundingClientRect()
+    view.scrollLeft += event.clientX > edge.right - 40 ? 14 : event.clientX < edge.left + 40 ? -14 : 0
+  }, options)
+  window.addEventListener('pointerup', () => end(true), options)
+  window.addEventListener('pointercancel', () => end(false), options)
+  window.addEventListener('blur', () => end(false), options)
+  window.addEventListener('keydown', (event) => event.key === 'Escape' && end(false), options)
+}
+
+const addColumnButton = (className: string) => {
+  const button = h('button', { type: 'button', className, onclick: () => addColumnMenu(button, columnBoard) }, t('+ Add column', '+ 열 추가'))
+  return button
+}
+
 function lane(column: Column): HTMLElement {
   const { key, label, color, drop, tasks } = column
   const limit = wanted[key] ?? CARDS
   const rest = tasks.length - limit
-  return h('section', { className: 'column', data: { drop: drop && group === 'status' ? key : '' }, aria: { label } },
-    h('h2', {}, h('span', { className: 'dot', css: { '--c': color } }), label, h('span', { className: 'muted' }, String(tasks.length))),
+  // Only saved columns can be changed, and only while the board is grouped by them.
+  const saved = drop && group === 'status'
+  // Said only once there is a columns file: the built-in board looks as it always did.
+  const closed = saved && board!.columnsVersion !== '' && !brokenColumns() && board!.columns.some((def) => def.status === key && def.closed)
+  const settings = saved && !brokenColumns() && h('button', { type: 'button', className: 'settings', title: t('Column settings', '열 설정'), aria: { label: t(`Settings of ${label}`, `${label} 열 설정`) } }, '⋯')
+  if (settings) {
+    settings.onclick = () => columnMenu(settings, key, columnBoard)
+  }
+  const title = h('h2', {}, h('span', { className: 'dot', css: { '--c': color } }), h('span', { className: 'name' }, label), h('span', { className: 'muted' }, String(tasks.length)),
+    closed && h('span', { className: 'closed', title: t('Cards here are finished', '여기 있는 카드는 끝난 작업') }, t('closed', '종료')),
+    settings)
+  const node = h('section', { className: 'column', data: { drop: saved ? key : '' }, aria: { label } },
+    title,
     ...tasks.slice(0, limit).map(card),
     rest > 0 && h('button', { type: 'button', className: 'more', onclick: () => { wanted[key] = limit + CARDS * 4; render() } }, t(`Show more (${rest})`, `${rest}개 더 보기`)))
+  if (settings) {
+    title.classList.add('grab')
+    title.onpointerdown = (event) => startColumnDrag(event, node, key)
+  }
+  return node
 }
 
 function oldBox(): Child {
@@ -347,28 +472,30 @@ function renderBoard(): void {
   const focused = (document.activeElement as HTMLElement | null)?.dataset?.id
   const [x, y] = [view.scrollLeft, view.scrollTop]
   const { tasks, dir, exists: found } = board!
-  if (tasks.length === 0) {
+  // A board with its own columns shows them even before the first task.
+  if (tasks.length === 0 && board!.columnsVersion === '') {
     view.replaceChildren(
       ...[
         problemBox(),
         oldBox(),
         center(
           found ? (board!.old.length ? t('No tasks in progress', '진행 중인 작업이 없습니다') : t('No task documents yet', '아직 작업 문서가 없습니다')) : t('There is no tasks folder', 'tasks 폴더가 없습니다'),
-          h('p', { className: 'muted' }, t('When an agent creates a file like ', '에이전트가 '), h('code', {}, `${dir}/T1/T1.md`), t(', it shows up here right away.', ' 같은 파일을 만들면 여기에 바로 나타납니다.'))
+          h('p', { className: 'muted' }, t('When an agent creates a file like ', '에이전트가 '), h('code', {}, `${dir}/T1/T1.md`), t(', it shows up here right away.', ' 같은 파일을 만들면 여기에 바로 나타납니다.')),
+          !brokenColumns() && addColumnButton('')
         )
       ].filter((node): node is HTMLElement => !!node)
     )
     return
   }
-  const lanes = columns(tasks, group, filters)
-  const empty = lanes.every(({ tasks: inside }) => inside.length === 0)
+  const lanes = columns(tasks, group, filters, board!.columns)
+  const empty = tasks.length > 0 && lanes.every(({ tasks: inside }) => inside.length === 0)
   view.replaceChildren(
     ...[
       problemBox(),
       oldBox(),
       empty
         ? center(t('No tasks match the filters', '조건에 맞는 작업이 없습니다'), h('button', { onclick: () => { filters = { tag: '', agent: '', parent: '' }; render() } }, t('Clear filters', '필터 지우기')))
-        : h('div', { className: 'board' }, ...lanes.map(lane))
+        : h('div', { className: 'board' }, ...lanes.map(lane), group === 'status' && !brokenColumns() && addColumnButton('add'))
     ].filter((node): node is HTMLElement => !!node)
   )
   view.scrollTo(x, y)
@@ -462,7 +589,7 @@ function renderDoc(id: string): void {
     view.replaceChildren(h('article', { className: 'doc' }, shown.props, shown.body, shown.all, shown.form, shown.history))
   }
   const current = doc
-  part(shown.props, [current.fields, current.errors, current.open, board!.tasks.filter((task) => parentOf(task.id) === parentOf(id)).map((task) => [task.id, task.fields.title])], () => properties(current))
+  part(shown.props, [current.fields, current.errors, current.open, board!.columnsVersion, board!.tasks.filter((task) => parentOf(task.id) === parentOf(id)).map((task) => [task.id, task.fields.title])], () => properties(current))
   part(shown.form, [current.hash, current.errors.length > 0, current.blocks.length], () => answerForm(current))
   part(shown.history, [current.entries, current.fields, current.blocks], () => history(current))
   renderAll(current)
@@ -550,12 +677,14 @@ function properties({ id, fields, errors }: Doc): Child[] {
   const status = fields.status ?? ''
   let state: Child
   if (id.startsWith('U')) {
-    state = statusLabel(doc!.open > 0 ? 'waiting' : 'done')
+    state = statusLabel(doc!.open > 0 ? WAITING : 'done', board!.columns)
   } else {
-    const known = (STATUSES as readonly string[]).includes(status)
+    const current = board!.columns.find((column) => column.status === sameText(status))
+    const known = current !== undefined
     const select = h('select', { aria: { label: t('Status', '상태') } },
       !known && h('option', { value: status }, status ? t(`${status} (no such status)`, `${status} (없는 상태)`) : t('(empty)', '(비어 있음)')),
-      ...STATUSES.map((key) => h('option', { value: key }, statusLabel(key))))
+      // The file's own spelling stays the value, so choosing it again changes nothing.
+      ...board!.columns.map((column) => h('option', { value: column === current ? status : column.status }, columnName(column))))
     select.value = status
     select.onchange = () => void setField(id, 'status', status, select.value)
     state = select

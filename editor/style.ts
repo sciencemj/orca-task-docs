@@ -24,6 +24,26 @@ button.link{border:0;padding:0;background:none;text-decoration:underline;text-un
 .column h2{font-size:13px;margin:0 4px 10px;display:flex;gap:8px;align-items:center}
 .column h2 .muted{font-weight:400}
 .dot{width:8px;height:8px;border-radius:50%;background:var(--c,#888);flex:none}
+.column h2 .name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.column h2.grab{cursor:grab;user-select:none;touch-action:none}
+.column h2 .closed{flex:none;white-space:nowrap;font-size:11px;font-weight:400;color:var(--orca-muted-foreground);border:1px solid var(--orca-border);border-radius:4px;padding:0 5px;line-height:17px}
+.column h2 .settings{margin:-3px -3px -3px auto;padding:0 6px;border:0;background:none;color:var(--orca-muted-foreground);line-height:22px}
+.column h2 .settings:hover{background:var(--orca-accent);color:var(--orca-foreground)}
+.column.lifted{position:fixed;z-index:9;pointer-events:none;overflow:hidden;box-shadow:0 8px 24px #0005;background:var(--orca-muted)}
+.column.ghost{opacity:.35}
+.add{flex:none;align-self:flex-start;border-style:dashed;background:none;color:var(--orca-muted-foreground);padding:8px 14px;border-radius:10px;white-space:nowrap}
+.menu{position:fixed;z-index:15;width:288px;max-height:calc(100vh - 80px);overflow:auto;display:flex;flex-direction:column;gap:10px;padding:12px;border:1px solid var(--orca-border);border-radius:10px;background:var(--orca-popover);color:var(--orca-popover-foreground);box-shadow:0 8px 28px #0006;font-size:13px}
+.menu .row{display:flex;gap:8px}.menu .row>input{flex:1;min-width:0}.menu .row>button:only-of-type{flex:none}
+.menu code{font-family:var(--orca-font-mono);font-size:.92em;overflow-wrap:anywhere}
+.menu .small{font-size:12px;line-height:1.45}
+.menu .check{display:flex;gap:8px;align-items:center;margin-bottom:-6px}
+.menu select{width:100%}
+.menu button.danger{color:var(--orca-destructive)}
+.swatches{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.swatches .swatch{width:19px;height:19px;padding:0;border-radius:50%;background:var(--c);border:2px solid transparent}
+.swatches .swatch:hover:not(:disabled){background:var(--c);border-color:var(--orca-muted-foreground)}
+.swatches .swatch[aria-pressed=true]{border-color:var(--orca-foreground)}
+.swatches input[type=color]{width:26px;height:22px;padding:0;border:0;background:none;cursor:pointer}
 .card{display:block;width:100%;text-align:left;padding:10px 11px;margin:0 0 8px;background:var(--orca-card);color:var(--orca-card-foreground);border:1px solid var(--orca-border);border-radius:8px;cursor:pointer;user-select:none;touch-action:none}
 .card:hover{border-color:var(--orca-ring)}
 .card.lifted{position:fixed;z-index:9;pointer-events:none;box-shadow:0 8px 24px #0005;transform:rotate(1.5deg)}
